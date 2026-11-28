@@ -180,3 +180,19 @@
 - 資料夾的淺底色區塊照舊:扁平清單渲染時,資料夾標題與它的清單仍要畫成同一塊底色(例如每列依自己屬於哪個資料夾、是不是那個資料夾的第一列／最後一列,套上對應的圓角與底色),不要為了區塊把它們再包回巢狀容器。
 
 可以改的檔案同上。完成條件:`typegen`、`tsc`、`lint`、`test` 全過(新測試現在因為 `flattenSidebar`、`projectSidebarDrop` 不存在而失敗,是預期的;測試就是規格)。補「追加回報(三)」,說明拖曳期間 `depth` 怎麼取得與更新、資料夾底色區塊在扁平清單裡怎麼畫、拖資料夾時怎麼暫時收合;commit 後停下。瀏覽器實測由使用者做。
+
+## 追加回報(三)(Gemini 填寫)
+- **1. 扁平化與推算(`src/modules/tasks/lib/sidebarDrop.ts`)**:
+  - 新增 `flattenSidebar(tree, collapsedFolderIds)` 與 `projectSidebarDrop(flat, activeKey, overKey, offsetX, indentWidth)`。
+  - `flattenSidebar` 將最上層與展開的資料夾子清單攤平為 `list:<id>`(`depth: 0 | 1`)與 `folder:<id>`(`depth: 0`,含 `collapsed` 與 `childCount`),`sidebarDnd.ts` 的 `sidebarListId`／`sidebarFolderId` 也同步對齊為 `list:<id>`／`folder:<id>`,並移除 `FolderEndDropZone`、`TopLevelEndDropZone` 與 500ms 自動展開計時器。
+- **2. 拖曳期間 `depth` 怎麼取得與更新**:
+  - 在 `ThreeColumnLayout.tsx` 透過 `DndContext` 的 `onDragStart`(重設 `dragOffsetX = 0`、`overId = active.id`)、`onDragMove`(即時更新 `dragOffsetX = event.delta.x` 與 `overId`)與 `onDragOver`(更新 `overId`)取得水平位移與游標所在列。
+  - 每次渲染時呼叫 `projectSidebarDrop(flatSidebar, activeKey, overId ?? activeKey, dragOffsetX, SIDEBAR_INDENT_WIDTH)`(`SIDEBAR_INDENT_WIDTH = 16`,對應 `--space-3: 16px`),得到 `{ depth, target }` 傳給 `CategoryColumn`;被拖清單依 `projected.depth === 1` 即時切換 `.indented`,若 `depth === 1` 則將 `projected.target.folderId` 高亮並顯示「放到「\<名稱\>」」。
+  - `handleDragEnd` 使用 `event.delta.x` 與 `over.id` 再次呼叫 `projectSidebarDrop`,將 `target` 交給既有的 `planSidebarDrop` 送出請求。
+- **3. 資料夾底色區塊在扁平清單裡怎麼畫**:
+  - `CategoryColumn.tsx` 以單一 `<SortableContext items={flatIds}>` 渲染 `flatSidebar`,不再用巢狀 `.folderGroup` 包住。
+  - 在 `CategoryColumn.module.css` 將 `.listsSection` 的 `gap` 改為 `0`,改由 `.topLevelGap`(`margin-bottom: var(--space-1)`)控制區塊間距;屬於資料夾的列(`.folderBlock`)共用 `--color-nav-folder-bg` 底色(目標資料夾加深為 `--color-nav-folder-drop-bg`),資料夾標題加上 `.folderBlockStart`(上圓角),收合、空資料夾或最後一個子清單加上 `.folderBlockEnd`(下圓角與 `.topLevelGap`),若正顯示 `.folderDropHint` 則由提示列接手下圓角與底色。
+- **4. 拖資料夾時怎麼暫時收合**:
+  - 將 `collapsedFolderIds` 升至 `ThreeColumnLayout.tsx`,拖曳資料夾時以衍生值 `effectiveCollapsedFolderIds = new Set([...collapsedFolderIds, activeDrag.folder.id])` 傳給 `flattenSidebar` 與 `CategoryColumn`,不改動 `collapsedFolderIds` 也不寫 `localStorage`;放下或取消後 `activeDrag` 清為 `null`,資料夾自動恢復原本的展開狀態。
+- **驗證**:
+  - 已在最後一次修改後執行 `npx next typegen && npx tsc --noEmit && npm run lint && npm test`,全部通過(`797` 項測試全過,含 `sidebarDrop.test.ts` 全部 25 項)。

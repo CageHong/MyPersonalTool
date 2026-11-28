@@ -7,6 +7,7 @@ import {
   useSensor,
   useSensors,
   type DragEndEvent,
+  type DragMoveEvent,
   type DragOverEvent,
   type DragStartEvent,
 } from '@dnd-kit/core'
@@ -22,6 +23,9 @@ import ResizeHandle from './ResizeHandle'
 import {
   GuardedPointerSensor,
   GuardedTouchSensor,
+  SIDEBAR_INDENT_WIDTH,
+  sidebarFolderId,
+  sidebarListId,
   type ActiveDrag,
   type SidebarDropTargetData,
 } from './sidebarDnd'
@@ -53,8 +57,10 @@ import {
   type ApiError,
 } from '@/modules/tasks/lib/errors'
 import {
+  LISTS_COLLAPSE_STORAGE_KEY,
   newTaskDefaults,
   parseSelection,
+  parseStoredListsCollapse,
   resolveSelection,
   selectionListKey,
   sidebarCounts,
@@ -63,11 +69,13 @@ import {
   type Selection,
 } from '@/modules/tasks/lib/lists'
 import {
+  flattenSidebar,
   planSidebarDrop,
   planTaskDrop,
+  projectSidebarDrop,
   type SidebarDropPlan,
-  type SidebarDropTarget,
   type SidebarItemRef,
+  type SidebarProjection,
 } from '@/modules/tasks/lib/sidebarDrop'
 import { countOf, stepCounts, type HabitItem, type HabitPatch, type PeriodCount } from '@/modules/tasks/lib/habitView'
 import {
@@ -1468,11 +1476,71 @@ export default function ThreeColumnLayout() {
 
   const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null)
   const [overId, setOverId] = useState<string | null>(null)
-  const [tempExpandedFolderIds, setTempExpandedFolderIds] = useState<ReadonlySet<number>>(new Set())
-  const autoExpandTimerRef = useRef<{ folderId: number; timer: ReturnType<typeof setTimeout> } | null>(
-    null,
+  const [dragOffsetX, setDragOffsetX] = useState(0)
+  // 第一次 render 一律展開;掛載後才讀 localStorage,避免 hydration 不一致(decisions §6i)
+  const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<number>>(new Set())
+  const [archivedCollapsed, setArchivedCollapsed] = useState(false)
+
+  useEffect(() => {
+    try {
+      const stored = parseStoredListsCollapse(window.localStorage.getItem(LISTS_COLLAPSE_STORAGE_KEY))
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setCollapsedFolderIds(new Set(stored.folderIds))
+      setArchivedCollapsed(stored.archived)
+    } catch {
+      // 無痕模式或封鎖網站資料時維持展開
+    }
+  }, [])
+
+  const persistCollapse = useCallback((nextArchived: boolean, nextFolders: Set<number>) => {
+    try {
+      window.localStorage.setItem(
+        LISTS_COLLAPSE_STORAGE_KEY,
+        JSON.stringify({ archived: nextArchived, folderIds: [...nextFolders] }),
+      )
+    } catch {
+      // 存不了就只在這次瀏覽有效
+    }
+  }, [])
+
+  const toggleFolder = useCallback(
+    (folderId: number) => {
+      setCollapsedFolderIds((prev) => {
+        const next = new Set(prev)
+        if (next.has(folderId)) {
+          next.delete(folderId)
+        } else {
+          next.add(folderId)
+        }
+        persistCollapse(archivedCollapsed, next)
+        return next
+      })
+    },
+    [archivedCollapsed, persistCollapse],
   )
-  const expandFolderRef = useRef<((folderId: number) => void) | null>(null)
+
+  const expandFolder = useCallback(
+    (folderId: number) => {
+      setCollapsedFolderIds((prev) => {
+        if (!prev.has(folderId)) {
+          return prev
+        }
+        const next = new Set(prev)
+        next.delete(folderId)
+        persistCollapse(archivedCollapsed, next)
+        return next
+      })
+    },
+    [archivedCollapsed, persistCollapse],
+  )
+
+  const toggleArchived = useCallback(() => {
+    setArchivedCollapsed((prev) => {
+      const next = !prev
+      persistCollapse(next, collapsedFolderIds)
+      return next
+    })
+  }, [collapsedFolderIds, persistCollapse])
 
   const sensors = useSensors(
     useSensor(GuardedPointerSensor, {
@@ -1485,60 +1553,54 @@ export default function ThreeColumnLayout() {
     }),
   )
 
-  const clearAutoExpandTimer = useCallback(() => {
-    if (autoExpandTimerRef.current !== null) {
-      clearTimeout(autoExpandTimerRef.current.timer)
-      autoExpandTimerRef.current = null
-    }
-  }, [])
-
-  useEffect(() => () => clearAutoExpandTimer(), [clearAutoExpandTimer])
-
   const resetDragState = useCallback(() => {
-    clearAutoExpandTimer()
     setActiveDrag(null)
     setOverId(null)
-    setTempExpandedFolderIds(new Set())
-  }, [clearAutoExpandTimer])
+    setDragOffsetX(0)
+  }, [])
 
   const handleDragStart = useCallback((event: DragStartEvent) => {
     const data = event.active.data.current as ActiveDrag | undefined
     if (data !== undefined) {
       setActiveDrag(data)
+      setOverId(String(event.active.id))
+      setDragOffsetX(0)
     }
   }, [])
 
-  const handleDragOver = useCallback(
-    (event: DragOverEvent) => {
-      const { over } = event
-      setOverId(over ? String(over.id) : null)
-      const overData = over?.data.current as SidebarDropTargetData | undefined
-      if (activeDrag?.kind === 'sidebar-list' && overData?.kind === 'sidebar-folder') {
-        const folderId = overData.folder.id
-        if (autoExpandTimerRef.current?.folderId !== folderId) {
-          clearAutoExpandTimer()
-          const timer = setTimeout(() => {
-            setTempExpandedFolderIds((prev) => {
-              if (prev.has(folderId)) {
-                return prev
-              }
-              const next = new Set(prev)
-              next.add(folderId)
-              return next
-            })
-          }, 500)
-          autoExpandTimerRef.current = { folderId, timer }
-        }
-      } else {
-        clearAutoExpandTimer()
-      }
-    },
-    [activeDrag, clearAutoExpandTimer],
-  )
+  const handleDragMove = useCallback((event: DragMoveEvent) => {
+    setDragOffsetX(event.delta.x)
+    setOverId(event.over ? String(event.over.id) : null)
+  }, [])
+
+  const handleDragOver = useCallback((event: DragOverEvent) => {
+    setOverId(event.over ? String(event.over.id) : null)
+  }, [])
 
   const handleDragCancel = useCallback(() => {
     resetDragState()
   }, [resetDragState])
+
+  // 拖資料夾時暫時把它當成收合，放下或取消後恢復原本的展開狀態（不寫 localStorage）
+  const effectiveCollapsedFolderIds =
+    activeDrag?.kind === 'sidebar-folder'
+      ? new Set([...collapsedFolderIds, activeDrag.folder.id])
+      : collapsedFolderIds
+  const flatSidebar = flattenSidebar(sidebarTree(lists), effectiveCollapsedFolderIds)
+  let projected: SidebarProjection | null = null
+  if (activeDrag?.kind === 'sidebar-list' || activeDrag?.kind === 'sidebar-folder') {
+    const activeKey =
+      activeDrag.kind === 'sidebar-list'
+        ? sidebarListId(activeDrag.list.id)
+        : sidebarFolderId(activeDrag.folder.id)
+    projected = projectSidebarDrop(
+      flatSidebar,
+      activeKey,
+      overId ?? activeKey,
+      dragOffsetX,
+      SIDEBAR_INDENT_WIDTH,
+    )
+  }
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
@@ -1550,12 +1612,11 @@ export default function ThreeColumnLayout() {
         return
       }
 
-      const overData = over.data.current as SidebarDropTargetData | undefined
-      if (overData === undefined) {
-        return
-      }
-
       if (currentDrag.kind === 'task') {
+        const overData = over.data.current as SidebarDropTargetData | undefined
+        if (overData === undefined) {
+          return
+        }
         const target =
           overData.kind === 'inbox'
             ? { listId: null }
@@ -1573,63 +1634,34 @@ export default function ThreeColumnLayout() {
       }
 
       const tree = sidebarTree(lists)
+      const activeKey =
+        currentDrag.kind === 'sidebar-list'
+          ? sidebarListId(currentDrag.list.id)
+          : sidebarFolderId(currentDrag.folder.id)
+      const dropProjection = projectSidebarDrop(
+        flatSidebar,
+        activeKey,
+        String(over.id),
+        event.delta.x,
+        SIDEBAR_INDENT_WIDTH,
+      )
+      if (dropProjection === null) {
+        return
+      }
+
       const activeRef: SidebarItemRef =
         currentDrag.kind === 'sidebar-list'
           ? { type: 'list', id: currentDrag.list.id }
           : { type: 'folder', id: currentDrag.folder.id }
-
-      let target: SidebarDropTarget | null = null
-      if (overData.kind === 'sidebar-folder') {
-        if (currentDrag.kind === 'sidebar-folder') {
-          const index = tree.findIndex(
-            (node) => node.type === 'folder' && node.folder.id === overData.folder.id,
-          )
-          if (index !== -1) {
-            target = { folderId: null, index }
-          }
-        } else {
-          target = { folderId: overData.folder.id, index: Number.MAX_SAFE_INTEGER }
-        }
-      } else if (overData.kind === 'folder-end') {
-        target = { folderId: overData.folderId, index: Number.MAX_SAFE_INTEGER }
-      } else if (overData.kind === 'top-level-end') {
-        target = { folderId: null, index: Number.MAX_SAFE_INTEGER }
-      } else if (overData.kind === 'sidebar-list') {
-        const overList = overData.list
-        if (overList.archivedAt === null) {
-          if (overList.folderId === null) {
-            const index = tree.findIndex(
-              (node) => node.type === 'list' && node.list.id === overList.id,
-            )
-            if (index !== -1) {
-              target = { folderId: null, index }
-            }
-          } else {
-            const folderNode = tree.find(
-              (node) => node.type === 'folder' && node.folder.id === overList.folderId,
-            )
-            if (folderNode !== undefined && folderNode.type === 'folder') {
-              const index = folderNode.lists.findIndex((item) => item.id === overList.id)
-              if (index !== -1) {
-                target = { folderId: overList.folderId, index }
-              }
-            }
-          }
-        }
-      }
-
-      if (target === null) {
-        return
-      }
-      const plan = planSidebarDrop(tree, activeRef, target)
+      const plan = planSidebarDrop(tree, activeRef, dropProjection.target)
       if (plan !== null) {
         if (currentDrag.kind === 'sidebar-list' && plan.order.folderId !== null) {
-          expandFolderRef.current?.(plan.order.folderId)
+          expandFolder(plan.order.folderId)
         }
         void handleReorderSidebar(plan)
       }
     },
-    [activeDrag, handleMoveTask, handleReorderSidebar, lists, resetDragState],
+    [activeDrag, expandFolder, flatSidebar, handleMoveTask, handleReorderSidebar, lists, resetDragState],
   )
 
   const layoutStyle = {
@@ -1644,6 +1676,7 @@ export default function ThreeColumnLayout() {
         sensors={sensors}
         collisionDetection={pointerWithin}
         onDragStart={handleDragStart}
+        onDragMove={handleDragMove}
         onDragOver={handleDragOver}
         onDragEnd={handleDragEnd}
         onDragCancel={handleDragCancel}
@@ -1655,14 +1688,18 @@ export default function ThreeColumnLayout() {
                 selection={selection}
                 onSelect={handleSelectSelection}
                 lists={lists}
+                flatSidebar={flatSidebar}
+                projected={projected}
+                collapsedFolderIds={effectiveCollapsedFolderIds}
+                archivedCollapsed={archivedCollapsed}
+                onToggleFolder={toggleFolder}
+                onToggleArchived={toggleArchived}
                 counts={sidebarCountMap}
                 tasks={tasks}
                 activeRuleIds={activeRuleIds}
                 today={today}
                 activeDrag={activeDrag}
                 overId={overId}
-                tempExpandedFolderIds={tempExpandedFolderIds}
-                expandFolderRef={expandFolderRef}
                 onCreateList={handleCreateList}
                 onUpdateList={handleUpdateList}
                 onDeleteList={handleDeleteList}

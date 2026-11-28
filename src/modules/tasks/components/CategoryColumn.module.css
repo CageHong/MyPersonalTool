@@ -67,7 +67,6 @@
 .listsSection {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
 }
 
 .sectionHeader {
@@ -75,6 +74,7 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  margin-bottom: var(--space-1);
   padding: var(--space-1) var(--space-2);
 }
 
@@ -130,20 +130,35 @@
   background: var(--color-nav-hover-bg);
 }
 
-.folderGroup {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  border-radius: var(--radius);
-  background: var(--color-nav-folder-bg);
+.topLevelGap {
+  margin-bottom: var(--space-1);
 }
 
-.folderDropOver {
+.folderBlock {
+  background: var(--color-nav-folder-bg);
+  border-radius: 0;
+}
+
+.folderBlockStart {
+  border-top-left-radius: var(--radius);
+  border-top-right-radius: var(--radius);
+}
+
+.folderBlockEnd {
+  border-bottom-left-radius: var(--radius);
+  border-bottom-right-radius: var(--radius);
+}
+
+.folderBlock.folderDropOver {
   background: var(--color-nav-folder-drop-bg);
 }
 
 .folderDropHint {
-  padding: 0 var(--space-2) var(--space-2) var(--space-3);
+  margin-bottom: var(--space-1);
+  padding: var(--space-1) var(--space-2) var(--space-2) var(--space-3);
+  border-bottom-left-radius: var(--radius);
+  border-bottom-right-radius: var(--radius);
+  background: var(--color-nav-folder-drop-bg);
   color: var(--color-nav-drop-border);
   font-size: var(--text-xs);
 }
@@ -174,7 +189,7 @@
   background: var(--color-column-aside);
 }
 
-.folderGroup .itemRow.dragging:not(.current) {
+.itemRow.folderBlock.dragging:not(.current) {
   background: var(--color-nav-folder-bg);
 }
 
@@ -182,16 +197,6 @@
   background: var(--color-nav-drop-bg);
   border-style: solid;
   border-color: var(--color-nav-drop-border);
-}
-
-.dropSlot {
-  height: var(--space-2);
-  border-radius: var(--radius-sm);
-}
-
-.dropSlotOver {
-  background: var(--color-nav-drop-bg);
-  border: 1px solid var(--color-nav-drop-border);
 }
 
 .indented {

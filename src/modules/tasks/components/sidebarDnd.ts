@@ -41,19 +41,16 @@ export class GuardedTouchSensor extends TouchSensor {
   ]
 }
 
+export const SIDEBAR_INDENT_WIDTH = 16
+
 export const DROP_INBOX_ID = 'drop:inbox'
-export const DROP_TOP_LEVEL_END_ID = 'drop:top-level-end'
 
 export function sidebarListId(id: number): string {
-  return `sidebar:list:${id}`
+  return `list:${id}`
 }
 
 export function sidebarFolderId(id: number): string {
-  return `sidebar:folder:${id}`
-}
-
-export function folderEndDropId(folderId: number): string {
-  return `drop:folder-end:${folderId}`
+  return `folder:${id}`
 }
 
 export function taskDragId(id: number): string {
@@ -67,7 +64,5 @@ export type ActiveDrag =
 
 export type SidebarDropTargetData =
   | { kind: 'inbox' }
-  | { kind: 'top-level-end' }
-  | { kind: 'folder-end'; folderId: number }
   | { kind: 'sidebar-list'; list: TaskList }
   | { kind: 'sidebar-folder'; folder: ListFolder }
