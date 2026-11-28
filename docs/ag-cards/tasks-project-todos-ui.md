@@ -119,6 +119,16 @@
 ### 驗證方式
 - 實作完成後依序執行:`npx next typegen`、`npx tsc --noEmit`、`npm run lint`、`npm test`,確認全數通過且既有測試未修改。
 
+## 主線審查(計畫)
+
+計畫通過,照下列幾點修改後實作;沒提到的部分照上面的計畫。
+
+1. **抓單一專案時也重抓左欄。** 每次抓 `GET /api/tasks/project-todos/:id`(切進專案清單、換專案、同步)都一併重抓 `GET /api/tasks/project-todos`,讓左欄的 `openCount`、警告標記、`missing` 與中欄看到的檔案內容一致(使用者可能在 Obsidian 改完檔案才切回來)
+2. **今天 / 未來 7 天只有專案項目時,不顯示空狀態。** 「專案」組有項目時,中欄不顯示「這個檢視目前沒有任務」;兩者都沒有時照舊顯示
+3. **有設定、但一個專案都沒找到:** 左欄照樣顯示「專案」標題,底下一行小字「沒有找到專案待辦」;只有 `configured: false` 時整個區塊不出現
+4. **專案 id 的格式只寫一處。** 在 `lib/projectTodos.ts` 匯出 `PROJECT_TODO_ID_PATTERN`(`/^[A-Za-z0-9_-]{12}$/`),`lib/lists.ts` 用它;`[id]/route.ts` 不在可改範圍,維持原狀(主線合併後再改)
+5. **文件寫明行號選取的限制:** `docs/tasks/ui/project-todos.md` 寫明「同步後若上方插入或刪除行,`line` 可能指到另一個任務;這是 §6l 不配 ID 的已知限制,做寫回時用區塊 ID 解決」
+
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
 - 沒做什麼、為什麼:
