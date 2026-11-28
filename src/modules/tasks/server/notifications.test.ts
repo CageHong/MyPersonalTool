@@ -4,7 +4,16 @@ import assert from 'node:assert/strict'
 import { eq } from 'drizzle-orm'
 import { before, beforeEach, describe, test } from 'node:test'
 import { applyMigrations, db } from '../db'
-import { habit, task, taskNotificationSent, taskNotificationSetting, taskRecurrenceRule, taskReminder } from '../db/schema'
+import {
+  habit,
+  task,
+  taskList,
+  taskNotificationSent,
+  taskNotificationSetting,
+  taskRecurrenceRule,
+  taskReminder,
+} from '../db/schema'
+import { createList, updateList } from './lists'
 import { addLog, createHabit, pauseHabit, removeLog } from './habits'
 import { createRuleFromTask, updateRule } from './recurrence'
 import { createReminder, updateReminder, type Reminder } from './reminders'
@@ -80,6 +89,7 @@ beforeEach(() => {
   db.delete(taskReminder).run()
   db.delete(taskNotificationSetting).run()
   db.delete(task).run()
+  db.delete(taskList).run()
   db.delete(habit).run()
 })
 
@@ -858,5 +868,42 @@ describe('upcomingTaskNotifications', () => {
     )
     // 同時刻的排序不是靠 id:晚建立的 20:00 排在 21:00 前
     assert.ok(same.id > late.id)
+  })
+})
+
+// 規格:docs/tasks/decisions.md §6i「實作前補定」:歸檔清單裡的任務不進每日摘要、不發個別提醒
+describe('tasks in archived lists', () => {
+  test('are left out of the summaries, and come back when the list is unarchived', () => {
+    const list = createList({ name: '舊專案' })
+    createTask({ title: '寫週報', dueDate: TODAY })
+    createTask({ title: '收尾', dueDate: TODAY, listId: list.id })
+    updateList(list.id, { archived: true })
+
+    assert.equal(messageOf(TODAY, '08:00', `summary:morning@${TODAY}`).body, ['任務', '- 寫週報'].join('\n'))
+
+    updateList(list.id, { archived: false })
+    assert.equal(
+      messageOf(TOMORROW, '08:00', `summary:morning@${TOMORROW}`).body,
+      ['任務', '- 寫週報(逾期)', '- 收尾(逾期)'].join('\n'),
+    )
+  })
+
+  test('get no individual reminders, and none show up as upcoming', () => {
+    allSummariesOff()
+    const list = createList({ name: '舊專案' })
+    const t = createTask({ title: '繳電費', dueDate: TODAY, listId: list.id })
+    relativeReminder(t.id, 0, '09:00')
+    updateList(list.id, { archived: true })
+
+    assert.deepEqual(keysAt(TODAY, '09:00'), [])
+    assert.deepEqual(upcomingTaskNotifications(at(TODAY, '08:00')), [])
+  })
+
+  test('tasks in active lists are reminded as usual', () => {
+    allSummariesOff()
+    const list = createList({ name: '工作' })
+    const t = createTask({ title: '繳電費', dueDate: TODAY, listId: list.id })
+    const r = relativeReminder(t.id, 0, '09:00')
+    assert.deepEqual(keysAt(TODAY, '09:00'), [taskKey(r, t.id, TODAY)])
   })
 })
