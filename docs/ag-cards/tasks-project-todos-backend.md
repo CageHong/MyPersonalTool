@@ -48,6 +48,80 @@
 
 ## 實作計畫(Gemini 先填,等主線確認)
 
+### 設計提案（對應「計畫裡要提出的設計」四題）
+
+1. **專案的 `id`**
+   - **做法**：對 `path.resolve(filePath)` 正規化後的絕對路徑計算 SHA-256，取 `base64url` 編碼的前 12 個字元（僅含 `A-Za-z0-9_-`）。
+   - **理由**：
+     - 同一路徑每次掃描結果完全相同（deterministic），不依賴掃描順序或資料庫。
+     - `base64url` 不含 `/`、`+`、`=` 等字元，可直接放進網址（`?view=project&project=<id>`）與 API 路徑，不需 percent-encoding。
+     - 以完整正規化路徑雜湊，同名但不同路徑的專案（如兩個不同目錄下的 `OB_alpha/待辦.md`）不會衝突；12 字元（72 bits）在個人工具規模下碰撞機率趨近於零。
+
+2. **端點清單與 `(c)` 的篩選取捨**
+   - **`GET /api/tasks/project-todos`**：列出所有專案來源。回傳 `{ configured: boolean, projects: ProjectTodoSource[] }`（每筆含 `id`、`name`、`path`、`origin`、`missing`）。
+     - 設定檔不存在時回 `{ configured: false, projects: [] }`；有設定檔但掃不到任何檔案時回 `{ configured: true, projects: [] }`，讓前端能明確區分「沒設定（左欄不顯示專案區塊）」與「有設定但無專案」。此端點只探測路徑與存在性，不讀取各 `待辦.md` 內容。
+   - **`GET /api/tasks/project-todos/:id`**：取得單一專案的詳情。回傳 `{ project: ProjectTodoSource, groups: ProjectTodoGroup[], issues: ProjectTodoIssue[] }`。
+     - 若來源 `missing === true`，回傳 `200` 與空 `groups: []`、`issues: []`，讓前端顯示「找不到檔案」與「移除」按鈕（`origin === 'manual'` 時）。
+     - `:id` 格式不符（非 12 碼 `base64url`）由 route handler 回 `400 VALIDATION_FAILED`；設定檔不存在或找不到對應 `id` 回 `404 NOT_FOUND`。
+   - **`GET /api/tasks/project-todos/due?scope=today|next7`**：取得「今天 / 未來 7 天」用的專案待辦項目。回傳 `{ configured: boolean, items: ProjectTodoDueItem[] }`，每筆含 `{ projectId, projectName, line, title, dueDate, priority, isSubtask, parentTitle }`。
+     - 篩選條件：`done === false`、`dueDate !== null` 且 `dueDate <= until`（含逾期；`today` 為 `localDate(new Date())`，`next7` 為 `addDays(today, 6)`）。母任務已完成（`[x]`）但子任務未完成（`[ ]`）且有日期者，子任務照樣納入（附 `parentTitle`）；已完成（`[x]`）的任務與子任務不納入。
+     - 排序：依 `dueDate` 升冪，同日期依專案順序與行號升冪。`scope` 缺少或非 `today`/`next7` 時由 route handler 回 `400 VALIDATION_FAILED`。
+   - **`(c)` 伺服器端篩選 vs 前端全拿後篩選的取捨**：
+     - 採用**伺服器端依 `?scope=today|next7` 篩選**。
+     - **理由**：(1) 避免把所有專案中無截止日、已完成或遠期未到期的大量任務一次序列化送往前端，payload 最小；(2) 與 §6l「每次請求現讀檔案」及現有 `lib/date.ts` 的 `localDate` / `addDays` 一致，前端不需重複實作日期上限判斷；(3) 缺點僅是從「今天」切到「未來 7 天」時多打一次 API，但在專案待辦唯讀且檔案少的場景下可忽略不計。
+
+3. **移除手動路徑（`DELETE /api/tasks/project-todos/:id`）**
+   - **端點**：`DELETE /api/tasks/project-todos/:id`（成功回 `204 No Content`）。
+   - **行為**：
+     - `:id` 格式不符回 `400 VALIDATION_FAILED`；設定檔不存在或找不到對應專案回 `404 NOT_FOUND`。
+     - 若找到的來源 `origin === 'auto'`：自動探測的來源不可移除，在 `server/` 丟出 `ValidationError({ id: 'cannot_remove_auto' })`，由 `handleError` 回 **`400 VALIDATION_FAILED`**（遵守 `CLAUDE.md` 只用三種錯誤碼的契約）。
+     - 若 `origin === 'manual'`：從 `config.files` 過濾掉 `path.resolve(entry) === source.path` 的項目，保留 `roots` 與其餘 `files`。
+   - **寫檔方式**：採用同目錄暫存檔 + 原子更名（寫入 `${configPath}.${process.pid}.${Date.now()}.tmp`，格式為 `JSON.stringify(nextConfig, null, 2) + '\n'`，再 `renameSync` 覆蓋 `configPath`；失敗時清理暫存檔），避免寫入中斷導致設定檔毀損。
+
+4. **設定檔不合法、讀檔失敗的狀態碼（依 `CLAUDE.md` 錯誤契約）**
+   - **設定檔不合法**（JSON 語法錯、非物件、`roots`/`files` 型別錯或含非字串、含相對路徑或 `~`）：屬於伺服器端本機設定檔損毀或配置錯誤，並非此次 HTTP 請求的輸入驗證失敗；在 `server/` 丟出不繼承 `ValidationErrorBase` / `NotFoundErrorBase` 的 `ProjectTodosConfigError`，由 `handleError` 統一記錄 `console.error` 並回 **`500 INTERNAL_ERROR`**。
+   - **讀檔 / 寫檔失敗**（讀取 `project-todos.json` 發生 `ENOENT` 以外的 I/O 錯誤、讀取存在的 `待辦.md` 發生 `EACCES`/`EISDIR` 等 I/O 錯誤、或 `DELETE` 原子寫回失敗）：同屬伺服器端 I/O 異常，丟出一般 `Error`（或 `ProjectTodosIoError`），由 `handleError` 回 **`500 INTERNAL_ERROR`**。
+   - （註：`project-todos.json` 的 `ENOENT` 回 `null` 視為未設定；`待辦.md` 的 `ENOENT` 依 §6l 處理：自動來源略過、手動來源標 `missing: true`，均不視為錯誤。）
+
+### 修改檔案與實作步驟
+
+1. **`src/modules/tasks/lib/projectTodos.ts`（新）**
+   - 宣告並匯出型別：`ProjectTodoPriority`（`1 | 3 | 5`）、`ProjectTodoSubtask`、`ProjectTodoTask`、`ProjectTodoGroup`、`ProjectTodoIssueKind`、`ProjectTodoIssueReason`、`ProjectTodoIssue`、`ProjectTodosParseResult`、`ProjectTodoOrigin`（`'auto' | 'manual'`）、`ProjectTodoSource`、`ProjectTodoDueItem`。
+   - 實作純函式 `parseProjectTodos(text: string): ProjectTodosParseResult`（支援 `\r\n` 與 `\n` 換行）：
+     - 依序掃描每一行（行號從 1 起算），嚴格對照 `docs/tasks/project-todos-format.md` 與 `projectTodos.test.ts` 的 11 種 `error` reason 與 `done_parent_open_subtask` 警告。
+     - 第一個合法 `## <name>` 之前的任何非空行（含 `#`、說明文字、一般清單）略過；但若出現任務/子任務行（`- [ ]` 等）仍依測試規格報 `task_before_group`（且不建立群組）。
+     - 欄位解析只從行尾往回拆解 `📅 YYYY-MM-DD`（驗證實際日曆日存在性，例如排除 `02-30`、`13-40`）與 `⏫`/`🔼`/`🔽`，檢查必須有空白與標題隔開、不重複、不殘留在標題中間、標題 trim 後不為空。
+     - 確保每行最多回報一個錯誤、問題依行號排序、跳過無效母任務後底下的子任務報 `orphan_subtask`、子任務不跨 `##` 分組。
+
+2. **`src/modules/tasks/server/errors.ts`（擴充）**
+   - 新增 `ProjectTodoNotFoundError extends NotFoundErrorBase`（因平台基底 `NotFoundErrorBase` 建構子第二參數為 `number`，傳入 `0` 並保留 `projectId: string` 屬性），讓 `handleError` 正確對映成 `404 NOT_FOUND`。
+   - 新增 `ProjectTodosConfigError extends Error`（不繼承平台基底，由 `handleError` 映成 `500 INTERNAL_ERROR`）。
+
+3. **`src/modules/tasks/server/projectTodos.ts`（新）**
+   - `defaultProjectTodosConfigPath()`：回傳 `toolDataPath('tasks', 'project-todos.json')`。
+   - `loadProjectTodosConfig(configPath = defaultProjectTodosConfigPath())`：不存在（`ENOENT`）回 `null`；讀取失敗或 JSON/結構/絕對路徑（`!path.isAbsolute(p)`，含 `~`）不合法時丟出 `ProjectTodosConfigError`（參考 `src/platform/notify/telegram.ts`）。
+   - `discoverProjectTodoSources(config)`：
+     - 用 `path.resolve` 正規化路徑（不用 `realpath`）。
+     - 掃描 `roots` 下一層 `<root>/<project>/OB_*/待辦.md`，不存在的 `root` 略過。
+     - 合併 `files` 手動路徑（所在資料夾為 `OB_*` 時清單名取上一層資料夾名，否則取所在資料夾名；不存在標 `missing: true`）。
+     - 同路徑同時出現在自動與手動時去重並標 `origin: 'manual'`；依 `name` 升冪、同名依 `path` 升冪排序；為每筆計算 `id`。
+   - `listProjectTodoSources(configPath?)`：回傳 `{ configured: boolean, projects: ProjectTodoSource[] }`。
+   - `getProjectTodoDetail(projectId, configPath?)`：讀取單一來源並呼叫 `parseProjectTodos`；找不到回 `ProjectTodoNotFoundError`，`missing: true` 回空 `groups`/`issues`。
+   - `listDueProjectTodos(scope: 'today' | 'next7', now = new Date(), configPath?)`：讀取所有未 `missing` 來源並篩選有日期且未完成的任務與子任務。
+   - `removeManualProjectTodoSource(projectId, configPath?)`：驗證非 `auto`（否則丟 `ValidationError({ id: 'cannot_remove_auto' })`），過濾 `files` 後原子寫回設定檔。
+
+4. **`src/app/api/tasks/project-todos/`（新 route handlers）**
+   - `route.ts`：`GET` 呼叫 `listProjectTodoSources()`。
+   - `[id]/route.ts`：`GET` 驗證 `id` 格式後呼叫 `getProjectTodoDetail(id)`；`DELETE` 驗證 `id` 格式後呼叫 `removeManualProjectTodoSource(id)` 回 `204`。
+   - `due/route.ts`：`GET` 驗證 query `scope` 為 `'today' | 'next7'` 後呼叫 `listDueProjectTodos(scope)`。
+   - 全部使用 `src/app/api/_lib/http.ts` 的 `errorResponse`、`handleError`，不寫業務邏輯。
+
+5. **`docs/tasks/api.md`（更新）**
+   - 在端點表格補上 `/api/tasks/project-todos`、`/api/tasks/project-todos/:id`（GET/DELETE）、`/api/tasks/project-todos/due?scope=today|next7` 的說明。
+
+6. **驗證**
+   - 依序執行 `npx next typegen`、`npx tsc --noEmit`、`npm run lint`、`npm test`，確認兩支主線測試未改動且全數通過。
+
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
 - 沒做什麼、為什麼:
