@@ -163,7 +163,7 @@ function SortableListRow({
   const style = isDraggingTask
     ? undefined
     : {
-        transform: CSS.Transform.toString(transform),
+        transform: CSS.Translate.toString(transform),
         transition,
       }
 
@@ -249,22 +249,25 @@ function SortableFolderGroup({
   const headerClasses = [
     styles.itemRow,
     styles.draggableRow,
-    isDragging ? styles.dragging : '',
     eligible && !isDragging ? styles.dropEligible : '',
     eligible && isHovered && !isDragging ? styles.dropOver : '',
   ]
     .filter(Boolean)
     .join(' ')
 
+  const groupClasses = [styles.folderGroup, isDragging ? styles.dragging : '']
+    .filter(Boolean)
+    .join(' ')
+
   const style = isDraggingTask
     ? undefined
     : {
-        transform: CSS.Transform.toString(transform),
+        transform: CSS.Translate.toString(transform),
         transition,
       }
 
   return (
-    <div ref={setNodeRef} style={style} className={styles.folderGroup}>
+    <div ref={setNodeRef} style={style} className={groupClasses}>
       <div className={headerClasses} onContextMenu={onContextMenu} {...listeners}>
         <button
           type="button"
@@ -463,7 +466,7 @@ export default function CategoryColumn({
 
     return (
       <div
-        key={list.id}
+        key={sidebarListId(list.id)}
         className={rowClasses}
         onContextMenu={(event) => openManageFromContextMenu({ type: 'list', list }, event)}
       >
@@ -660,7 +663,7 @@ export default function CategoryColumn({
                 const list = node.list
                 return (
                   <SortableListRow
-                    key={list.id}
+                    key={sidebarListId(list.id)}
                     list={list}
                     indented={false}
                     current={isListCurrent(list.id)}
@@ -686,7 +689,7 @@ export default function CategoryColumn({
 
               return (
                 <SortableFolderGroup
-                  key={node.folder.id}
+                  key={sidebarFolderId(node.folder.id)}
                   folder={node.folder}
                   collapsed={collapsed}
                   isDraggingTask={isDraggingTask}
@@ -707,7 +710,7 @@ export default function CategoryColumn({
                     >
                       {node.lists.map((list) => (
                         <SortableListRow
-                          key={list.id}
+                          key={sidebarListId(list.id)}
                           list={list}
                           indented
                           current={isListCurrent(list.id)}

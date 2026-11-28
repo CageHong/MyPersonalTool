@@ -130,6 +130,12 @@
   touch-action: pan-y;
 }
 
-.dragging {
-  opacity: 0.4;
+/* 拖曳中原本那一列只留空白佔位(保留高度、隱藏內容),浮動預覽交給 DragOverlay */
+.item.dragging {
+  background: transparent;
+  box-shadow: none;
+}
+
+.dragging > * {
+  visibility: hidden;
 }

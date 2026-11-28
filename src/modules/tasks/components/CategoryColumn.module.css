@@ -152,7 +152,21 @@
 }
 
 .dragging {
-  opacity: 0.4;
+  position: relative;
+  z-index: 1;
+}
+
+.itemRow.dragging {
+  background: var(--color-nav-hover-bg);
+}
+
+.itemRow.current.dragging {
+  background: var(--color-nav-selected-bg);
+}
+
+.folderGroup.dragging {
+  border-radius: var(--radius);
+  background: var(--color-column-aside);
 }
 
 .dropEligible {

@@ -121,3 +121,17 @@
 3. **任務拖到左欄的樣子(使用者選的)**:保留 `DragOverlay` 的浮動方塊(跨欄才不會被裁切);中欄原本那一列變成**空白佔位**(保留高度、不顯示內容),放下或取消後恢復。不要用 40% 透明度。
 
 可以改的檔案同上。完成條件:`typegen`、`tsc`、`lint`、`test` 全過;在下面補「追加回報」,說明 1 怎麼改的、2 與 3 用 dnd-kit 的什麼方式做到(例如 `DragOverlay` 依拖曳種類決定要不要渲染,以及 `useSortable` 的 transform 在沒有 overlay 時的行為),然後 commit 並停下。瀏覽器實測由使用者做。
+
+## 追加回報(Gemini 填寫)
+- **1. key 撞號修正**:
+  - 在 `src/modules/tasks/components/CategoryColumn.tsx` 最上層 `tree.map(...)` 中,將清單列的 `key` 改為 `sidebarListId(list.id)`(`sidebar:list:<id>`),將資料夾的 `key` 改為 `sidebarFolderId(node.folder.id)`(`sidebar:folder:<id>`)。
+  - 檢查 `CategoryColumn` 其他列表:資料夾內的 `node.lists.map(...)` 與已歸檔區的 `lists.archived.map(...)` 各自只有清單一種型別(無不同種類混在同一陣列),為求一致也一併改用 `sidebarListId(list.id)`;頂部與底部檢視(`TOP_VIEWS`、`BOTTOM_VIEWS`)則以字串 `ViewId` 為 `key`,無撞號問題。
+- **2. 左欄拖曳樣式**:
+  - `src/modules/tasks/components/ThreeColumnLayout.tsx` 的 `<DragOverlay>` 改為只在 `activeDrag?.kind === 'task'` 時渲染浮動方塊;拖曳 `sidebar-list` 或 `sidebar-folder` 時不渲染 `DragOverlay` 子節點。
+  - 沒有 `DragOverlay` 時,`CategoryColumn.tsx` 中 `SortableListRow` 與 `SortableFolderGroup` 的 `useSortable` 會直接把 `transform` 套在被拖曳的那一列(與其他讓位列)本身,這裡改用 `CSS.Translate.toString(transform)`(同 checklist,避免資料夾與清單高度不同時被縮放)。
+  - `src/modules/tasks/components/CategoryColumn.module.css` 移除 `.dragging` 的 `opacity: 0.4`,改為 `position: relative; z-index: 1;` 並給予實色背景(`.itemRow.dragging`、`.itemRow.current.dragging`、`.folderGroup.dragging`),讓被拖曳列維持不透明且不會被下方列文字透出。
+- **3. 任務拖曳樣式**:
+  - `ThreeColumnLayout.tsx` 保留 `activeDrag?.kind === 'task'` 的 `<DragOverlay>` 浮動方塊,避免跨欄被 `overflow` 裁切。
+  - `src/modules/tasks/components/TaskItem.module.css` 移除 `.dragging` 的 `opacity: 0.4`,改為 `.item.dragging` 清掉背景與左側選取色條(`background: transparent; box-shadow: none;`),並對子元素設 `.dragging > * { visibility: hidden; }`,讓中欄原列保留原本高度成為空白佔位,放下或取消後 `isDragging` 恢復 `false` 即還原。
+- **驗證**:
+  - 已在最後一次修改後執行 `npx next typegen && npx tsc --noEmit && npm run lint && npm test`,全部通過(`785` 項測試全過)。

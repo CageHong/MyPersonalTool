@@ -1777,14 +1777,8 @@ export default function ThreeColumnLayout() {
       </section>
 
       <DragOverlay>
-        {activeDrag !== null && (
-          <div className={styles.dragOverlay}>
-            {activeDrag.kind === 'task'
-              ? activeDrag.task.title
-              : activeDrag.kind === 'sidebar-list'
-                ? activeDrag.list.name
-                : activeDrag.folder.name}
-          </div>
+        {activeDrag?.kind === 'task' && (
+          <div className={styles.dragOverlay}>{activeDrag.task.title}</div>
         )}
       </DragOverlay>
       </DndContext>
