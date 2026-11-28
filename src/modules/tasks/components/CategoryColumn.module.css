@@ -149,21 +149,12 @@
   border-bottom-right-radius: var(--radius);
 }
 
-.folderBlock.folderDropOver {
-  background: var(--color-nav-folder-drop-bg);
-}
-
-.folderDropHint {
-  margin-bottom: var(--space-1);
-  padding: var(--space-1) var(--space-2) var(--space-2) var(--space-3);
-  border-bottom-left-radius: var(--radius);
-  border-bottom-right-radius: var(--radius);
-  background: var(--color-nav-folder-drop-bg);
-  color: var(--color-nav-drop-border);
-  font-size: var(--text-xs);
+.folderTarget {
+  background: var(--color-nav-selected-bg);
 }
 
 .itemRow {
+  position: relative;
   display: flex;
   align-items: center;
   border: 1px solid transparent;
@@ -179,24 +170,35 @@
 }
 
 .dragging {
-  position: relative;
-  z-index: 1;
-}
-
-/* 被拖的列浮在其他列上方,要有不透明底色才不會透出下面的字;顏色跟它平常所在的底一樣。
-   選取中的列已有 .current 的底色 */
-.itemRow.dragging:not(.current) {
-  background: var(--color-column-aside);
-}
-
-.itemRow.folderBlock.dragging:not(.current) {
-  background: var(--color-nav-folder-bg);
+  opacity: 0.4;
 }
 
 .dropOver {
   background: var(--color-nav-drop-bg);
   border-style: solid;
   border-color: var(--color-nav-drop-border);
+}
+
+.dropLine {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--color-nav-drop-line);
+  pointer-events: none;
+  z-index: 2;
+}
+
+.dropLineBefore {
+  top: -1px;
+}
+
+.dropLineAfter {
+  bottom: -1px;
+}
+
+.dropLineIndented {
+  left: var(--space-3);
 }
 
 .indented {

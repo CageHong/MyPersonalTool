@@ -1,4 +1,3 @@
-import { arrayMove } from '@dnd-kit/sortable'
 import type { ListFolder, ListsResponse, SidebarNode, TaskList } from './lists'
 import type { Task } from './tasks'
 
@@ -129,10 +128,19 @@ export type FlatSidebarItem =
       folder: ListFolder
     }
 
-export type SidebarProjection = {
-  depth: 0 | 1
-  target: SidebarDropTarget
-}
+export type SidebarHover =
+  | {
+      kind: 'line'
+      anchorKey: string
+      position: 'before' | 'after'
+      depth: 0 | 1
+      target: SidebarDropTarget
+    }
+  | {
+      kind: 'folder'
+      folderId: number
+      target: SidebarDropTarget
+    }
 
 /**
  * 把左欄樹狀結構攤平成單一可排序清單（含收合狀態與子清單數）。
@@ -186,74 +194,144 @@ export function flattenSidebar(
 }
 
 /**
- * 依扁平清單、被拖項、游標所在項與水平位移推算放下後的縮排深度與 planSidebarDrop 目標。
+ * 依扁平清單、被拖項、游標所在項與垂直比例（0 頂、1 底）決定白線或放進資料夾的落點與目標。
  */
-export function projectSidebarDrop(
+export function resolveSidebarHover(
   flat: FlatSidebarItem[],
   activeKey: string,
   overKey: string,
-  offsetX: number,
-  indentWidth: number,
-): SidebarProjection | null {
-  const activeIndex = flat.findIndex((item) => item.key === activeKey)
-  const overIndex = flat.findIndex((item) => item.key === overKey)
-  if (activeIndex === -1 || overIndex === -1) {
+  ratio: number,
+): SidebarHover | null {
+  if (activeKey === overKey) {
     return null
   }
+  const activeItem = flat.find((item) => item.key === activeKey)
+  const overIndex = flat.findIndex((item) => item.key === overKey)
+  if (activeItem === undefined || overIndex === -1) {
+    return null
+  }
+  const overItem = flat[overIndex]
 
-  const activeItem = flat[activeIndex]
+  const topLevelIndexOf = (anchorKey: string, position: 'before' | 'after'): number => {
+    let count = 0
+    for (const item of flat) {
+      if (item.key === anchorKey) {
+        if (position === 'after' && item.depth === 0 && item.key !== activeKey) {
+          count += 1
+        }
+        break
+      }
+      if (item.depth === 0 && item.key !== activeKey) {
+        count += 1
+      }
+    }
+    return count
+  }
+
+  const folderIndexOf = (
+    folderId: number,
+    anchorKey: string,
+    position: 'before' | 'after',
+  ): number => {
+    let count = 0
+    for (const item of flat) {
+      if (item.key === anchorKey) {
+        if (position === 'after' && item.folderId === folderId && item.key !== activeKey) {
+          count += 1
+        }
+        break
+      }
+      if (item.folderId === folderId && item.key !== activeKey) {
+        count += 1
+      }
+    }
+    return count
+  }
+
   if (activeItem.type === 'folder') {
-    const newItems = arrayMove(flat, activeIndex, overIndex)
-    let topLevelIndex = 0
-    for (let i = 0; i < overIndex; i += 1) {
-      if (newItems[i].depth === 0 && newItems[i].key !== activeItem.key) {
-        topLevelIndex += 1
+    if (overItem.type === 'list' && overItem.folderId !== null) {
+      const anchorKey = `folder:${overItem.folderId}`
+      return {
+        kind: 'line',
+        anchorKey,
+        position: 'after',
+        depth: 0,
+        target: { folderId: null, index: topLevelIndexOf(anchorKey, 'after') },
       }
     }
-    return { depth: 0, target: { folderId: null, index: topLevelIndex } }
+    const position: 'before' | 'after' = ratio < 0.5 ? 'before' : 'after'
+    return {
+      kind: 'line',
+      anchorKey: overItem.key,
+      position,
+      depth: 0,
+      target: { folderId: null, index: topLevelIndexOf(overItem.key, position) },
+    }
   }
 
-  const newItems = arrayMove(flat, activeIndex, overIndex)
-  const previousItem = overIndex > 0 ? newItems[overIndex - 1] : undefined
-  const nextItem = overIndex + 1 < newItems.length ? newItems[overIndex + 1] : undefined
-
-  const maxDepth: 0 | 1 =
-    previousItem !== undefined && (previousItem.type === 'folder' || previousItem.depth === 1)
-      ? 1
-      : 0
-  const minDepth: 0 | 1 = nextItem !== undefined && nextItem.depth === 1 ? 1 : 0
-
-  const dragDepth = indentWidth > 0 ? Math.round(offsetX / indentWidth) : 0
-  const rawDepth = activeItem.depth + dragDepth
-  const depth: 0 | 1 = Math.max(minDepth, Math.min(rawDepth, maxDepth)) === 1 ? 1 : 0
-
-  if (depth === 0) {
-    let topLevelIndex = 0
-    for (let i = 0; i < overIndex; i += 1) {
-      if (newItems[i].depth === 0 && newItems[i].key !== activeItem.key) {
-        topLevelIndex += 1
+  if (overItem.type === 'list') {
+    const position: 'before' | 'after' = ratio < 0.5 ? 'before' : 'after'
+    if (overItem.folderId === null) {
+      return {
+        kind: 'line',
+        anchorKey: overItem.key,
+        position,
+        depth: 0,
+        target: { folderId: null, index: topLevelIndexOf(overItem.key, position) },
       }
     }
-    return { depth: 0, target: { folderId: null, index: topLevelIndex } }
+    return {
+      kind: 'line',
+      anchorKey: overItem.key,
+      position,
+      depth: 1,
+      target: {
+        folderId: overItem.folderId,
+        index: folderIndexOf(overItem.folderId, overItem.key, position),
+      },
+    }
   }
 
-  for (let i = overIndex - 1; i >= 0; i -= 1) {
-    const candidate = newItems[i]
-    if (candidate.type === 'folder') {
-      if (candidate.collapsed) {
-        return { depth: 1, target: { folderId: candidate.id, index: candidate.childCount } }
-      }
-      let folderIndex = 0
-      for (let j = i + 1; j < overIndex; j += 1) {
-        if (newItems[j].depth === 1 && newItems[j].key !== activeItem.key) {
-          folderIndex += 1
+  if (ratio < 0.25) {
+    return {
+      kind: 'line',
+      anchorKey: overItem.key,
+      position: 'before',
+      depth: 0,
+      target: { folderId: null, index: topLevelIndexOf(overItem.key, 'before') },
+    }
+  }
+
+  if (ratio > 0.75) {
+    if (!overItem.collapsed && overItem.childCount > 0) {
+      const firstChild = flat[overIndex + 1]
+      if (firstChild !== undefined) {
+        return {
+          kind: 'line',
+          anchorKey: firstChild.key,
+          position: 'before',
+          depth: 1,
+          target: {
+            folderId: overItem.id,
+            index: folderIndexOf(overItem.id, firstChild.key, 'before'),
+          },
         }
       }
-      return { depth: 1, target: { folderId: candidate.id, index: folderIndex } }
+    }
+    return {
+      kind: 'line',
+      anchorKey: overItem.key,
+      position: 'after',
+      depth: 0,
+      target: { folderId: null, index: topLevelIndexOf(overItem.key, 'after') },
     }
   }
 
-  return null
+  return {
+    kind: 'folder',
+    folderId: overItem.id,
+    target: { folderId: overItem.id, index: overItem.childCount },
+  }
 }
 
 /**

@@ -217,8 +217,8 @@
   --color-nav-selected-border: var(--palette-rust);
   --color-nav-drop-bg: var(--palette-rose-gray);
   --color-nav-drop-border: var(--palette-rust);
+  --color-nav-drop-line: var(--palette-white);
   --color-nav-folder-bg: var(--palette-cream);
-  --color-nav-folder-drop-bg: var(--palette-rose-gray);
   --color-task-dragging-bg: var(--palette-cream);
 
   /* ---- 圖表(finance 的報表) ----

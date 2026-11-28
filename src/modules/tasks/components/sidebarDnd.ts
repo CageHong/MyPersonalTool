@@ -41,8 +41,6 @@ export class GuardedTouchSensor extends TouchSensor {
   ]
 }
 
-export const SIDEBAR_INDENT_WIDTH = 16
-
 export const DROP_INBOX_ID = 'drop:inbox'
 
 export function sidebarListId(id: number): string {

@@ -114,3 +114,7 @@
   max-width: 16rem;
   pointer-events: none;
 }
+
+.dragOverlayDimmed {
+  opacity: 0.4;
+}

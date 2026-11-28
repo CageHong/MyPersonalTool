@@ -212,3 +212,24 @@
 - 資料夾的淺底色區塊照追加(三)的扁平畫法保留。
 
 可以改的檔案同上。完成條件:`typegen`、`tsc`、`lint`、`test` 全過(`resolveSidebarHover` 的測試現在會失敗,是預期的;測試就是規格)。補「追加回報(四)」,說明:其他列怎麼做到完全不動、`ratio` 怎麼算、1 秒展開與離開收合的計時器怎麼清理(放下、取消、離開、換到別的資料夾);commit 後停下。瀏覽器實測由使用者做。
+
+## 追加回報(四)(Gemini 填寫)
+- **1. `resolveSidebarHover` 與清除舊推算(`src/modules/tasks/lib/sidebarDrop.ts`、`sidebarDnd.ts`)**:
+  - 在 `sidebarDrop.ts` 新增 `resolveSidebarHover(flat, activeKey, overKey, ratio)`,依門檻(清單列 0.5、資料夾列拖清單時 0.25 / 0.75、拖資料夾時 0.5)回傳 `{ kind: 'line', anchorKey, position, depth, target }` 或 `{ kind: 'folder', folderId, target }`。
+  - 移除 `projectSidebarDrop`、`SIDEBAR_INDENT_WIDTH` 與水平位移推算。
+- **2. 其他列怎麼做到完全不動**:
+  - 在 `CategoryColumn.tsx` 拿掉 `SortableContext` 與 `useSortable`,改為在 `SidebarListRow` 與 `SidebarFolderRow` 上各自掛 `useDraggable` + `useDroppable`(合併 ref),完全不套用 `transform` 或讓位動畫。
+  - `ThreeColumnLayout.tsx` 的 `<DragOverlay>` 恢復為任務、清單、資料夾皆顯示懸浮方塊;原本那一列留在原處並以 `.dragging { opacity: 0.4 }` 變淡。
+- **3. `ratio` 怎麼算**:
+  - 在 `handleDragStart` 從 `event.activatorEvent`(`clientY` 或 `touches[0].clientY`)記下起點 Y 到 `dragStartYRef`。
+  - 在 `handleDragMove` 與 `handleDragOver` 以 `pointerY = dragStartYRef.current + deltaY` 搭配 `over.rect.top` 與 `over.rect.height` 計算 `ratio = clamp((pointerY - over.rect.top) / over.rect.height, 0, 1)`,更新 `hoverRatio`;`handleDragEnd` 也用同一公式搭配 `event.delta.y` 計算 `endHover`,確保預覽與放下結果一致。
+- **4. 白線與放進資料夾樣式**:
+  - 在 `src/app/globals.css` 新增 `--color-nav-drop-line: var(--palette-white)`。
+  - `CategoryColumn.module.css` 新增 `.dropLine` / `.dropLineBefore` / `.dropLineAfter` / `.dropLineIndented`(絕對定位 2px 白線,`depth === 1` 時 `left: var(--space-3)` 跟隨縮排)。
+  - `sidebarHover?.kind === 'folder'` 時,目標資料夾列套用 `.folderTarget`(`var(--color-nav-selected-bg)`),`DragOverlay` 套用 `.dragOverlayDimmed`(`opacity: 0.4`),不展開且不顯示提示文字。
+- **5. 1 秒展開與離開收合的計時器怎麼清理**:
+  - 在 `ThreeColumnLayout.tsx` 以 `autoExpandedFolderIds` 記錄這次拖曳期間暫時展開的資料夾(不寫 `localStorage`),搭配 `autoExpandTimerRef` 計時器。
+  - 在 `useEffect` 中:只有 `activeDrag?.kind === 'sidebar-list'` 且 `sidebarHover?.kind === 'folder'` 停在未展開的收合資料夾中間時啟動 1000ms 計時器;若游標移到邊緣、換到別的資料夾或非資料夾列,立即 `clearAutoExpandTimer()` 重設。若游標離開已自動展開資料夾的範圍(標題與它的子清單),即從 `autoExpandedFolderIds` 移除該資料夾讓它收合。
+  - 在 `handleDragEnd`、`handleDragCancel`(`resetDragState`)以及元件 unmount 時皆呼叫 `clearAutoExpandTimer()` 並清空 `autoExpandedFolderIds`(若真的放進該資料夾,則由 `expandFolder` 寫入 `collapsedFolderIds` 與 `localStorage`)。
+- **驗證**:
+  - 已在最後一次修改後執行 `npx next typegen && npx tsc --noEmit && npm run lint && npm test`,全部通過(`797` 項測試全過,含 `sidebarDrop.test.ts` 全部 25 項)。

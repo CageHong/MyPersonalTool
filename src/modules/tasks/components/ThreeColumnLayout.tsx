@@ -23,7 +23,6 @@ import ResizeHandle from './ResizeHandle'
 import {
   GuardedPointerSensor,
   GuardedTouchSensor,
-  SIDEBAR_INDENT_WIDTH,
   sidebarFolderId,
   sidebarListId,
   type ActiveDrag,
@@ -72,10 +71,10 @@ import {
   flattenSidebar,
   planSidebarDrop,
   planTaskDrop,
-  projectSidebarDrop,
+  resolveSidebarHover,
   type SidebarDropPlan,
+  type SidebarHover,
   type SidebarItemRef,
-  type SidebarProjection,
 } from '@/modules/tasks/lib/sidebarDrop'
 import { countOf, stepCounts, type HabitItem, type HabitPatch, type PeriodCount } from '@/modules/tasks/lib/habitView'
 import {
@@ -1476,7 +1475,13 @@ export default function ThreeColumnLayout() {
 
   const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null)
   const [overId, setOverId] = useState<string | null>(null)
-  const [dragOffsetX, setDragOffsetX] = useState(0)
+  const [hoverRatio, setHoverRatio] = useState(0.5)
+  const dragStartYRef = useRef(0)
+  const lastDeltaYRef = useRef(0)
+  const [autoExpandedFolderIds, setAutoExpandedFolderIds] = useState<ReadonlySet<number>>(new Set())
+  const autoExpandTimerRef = useRef<{ folderId: number; timer: ReturnType<typeof setTimeout> } | null>(
+    null,
+  )
   // 第一次 render 一律展開;掛載後才讀 localStorage,避免 hydration 不一致(decisions §6i)
   const [collapsedFolderIds, setCollapsedFolderIds] = useState<Set<number>>(new Set())
   const [archivedCollapsed, setArchivedCollapsed] = useState(false)
@@ -1553,59 +1558,178 @@ export default function ThreeColumnLayout() {
     }),
   )
 
+  const clearAutoExpandTimer = useCallback(() => {
+    if (autoExpandTimerRef.current !== null) {
+      clearTimeout(autoExpandTimerRef.current.timer)
+      autoExpandTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => () => clearAutoExpandTimer(), [clearAutoExpandTimer])
+
   const resetDragState = useCallback(() => {
+    clearAutoExpandTimer()
     setActiveDrag(null)
     setOverId(null)
-    setDragOffsetX(0)
-  }, [])
+    setHoverRatio(0.5)
+    setAutoExpandedFolderIds(new Set())
+    dragStartYRef.current = 0
+    lastDeltaYRef.current = 0
+  }, [clearAutoExpandTimer])
 
   const handleDragStart = useCallback((event: DragStartEvent) => {
     const data = event.active.data.current as ActiveDrag | undefined
     if (data !== undefined) {
+      const activator = event.activatorEvent
+      let startY = 0
+      if ('clientY' in activator && typeof activator.clientY === 'number') {
+        startY = activator.clientY
+      } else if ('touches' in activator) {
+        const touchList = activator.touches as { length: number; [index: number]: { clientY: number } }
+        if (touchList.length > 0) {
+          startY = touchList[0].clientY
+        }
+      }
+      dragStartYRef.current = startY
+      lastDeltaYRef.current = 0
       setActiveDrag(data)
       setOverId(String(event.active.id))
-      setDragOffsetX(0)
+      setHoverRatio(0.5)
     }
   }, [])
 
-  const handleDragMove = useCallback((event: DragMoveEvent) => {
-    setDragOffsetX(event.delta.x)
-    setOverId(event.over ? String(event.over.id) : null)
-  }, [])
+  const updateOverFromPointer = useCallback(
+    (over: DragOverEvent['over'], deltaY: number) => {
+      if (over === null) {
+        setOverId(null)
+        return
+      }
+      setOverId(String(over.id))
+      if (over.rect.height > 0) {
+        const pointerY = dragStartYRef.current + deltaY
+        const ratio = Math.max(0, Math.min(1, (pointerY - over.rect.top) / over.rect.height))
+        setHoverRatio(ratio)
+      } else {
+        setHoverRatio(0.5)
+      }
+    },
+    [],
+  )
 
-  const handleDragOver = useCallback((event: DragOverEvent) => {
-    setOverId(event.over ? String(event.over.id) : null)
-  }, [])
+  const handleDragMove = useCallback(
+    (event: DragMoveEvent) => {
+      lastDeltaYRef.current = event.delta.y
+      updateOverFromPointer(event.over, event.delta.y)
+    },
+    [updateOverFromPointer],
+  )
+
+  const handleDragOver = useCallback(
+    (event: DragOverEvent) => {
+      updateOverFromPointer(event.over, lastDeltaYRef.current)
+    },
+    [updateOverFromPointer],
+  )
 
   const handleDragCancel = useCallback(() => {
     resetDragState()
   }, [resetDragState])
 
-  // 拖資料夾時暫時把它當成收合，放下或取消後恢復原本的展開狀態（不寫 localStorage）
-  const effectiveCollapsedFolderIds =
-    activeDrag?.kind === 'sidebar-folder'
-      ? new Set([...collapsedFolderIds, activeDrag.folder.id])
-      : collapsedFolderIds
+  // 拖資料夾時暫時把它當成收合;自動展開的資料夾在拖曳期間暫時移除收合集合,放下或取消後恢復
+  const effectiveCollapsedFolderIds = new Set(collapsedFolderIds)
+  for (const id of autoExpandedFolderIds) {
+    effectiveCollapsedFolderIds.delete(id)
+  }
+  if (activeDrag?.kind === 'sidebar-folder') {
+    effectiveCollapsedFolderIds.add(activeDrag.folder.id)
+  }
+
   const flatSidebar = flattenSidebar(sidebarTree(lists), effectiveCollapsedFolderIds)
-  let projected: SidebarProjection | null = null
-  if (activeDrag?.kind === 'sidebar-list' || activeDrag?.kind === 'sidebar-folder') {
+  let sidebarHover: SidebarHover | null = null
+  if (
+    (activeDrag?.kind === 'sidebar-list' || activeDrag?.kind === 'sidebar-folder') &&
+    overId !== null
+  ) {
     const activeKey =
       activeDrag.kind === 'sidebar-list'
         ? sidebarListId(activeDrag.list.id)
         : sidebarFolderId(activeDrag.folder.id)
-    projected = projectSidebarDrop(
-      flatSidebar,
-      activeKey,
-      overId ?? activeKey,
-      dragOffsetX,
-      SIDEBAR_INDENT_WIDTH,
-    )
+    sidebarHover = resolveSidebarHover(flatSidebar, activeKey, overId, hoverRatio)
   }
+
+  // 收合資料夾中間停 1 秒自動展開;游標離開該資料夾範圍(標題與子清單)時收回
+  useEffect(() => {
+    if (activeDrag?.kind !== 'sidebar-list') {
+      clearAutoExpandTimer()
+      return
+    }
+
+    let hoveredFolderRangeId: number | null = null
+    if (sidebarHover?.kind === 'folder') {
+      hoveredFolderRangeId = sidebarHover.folderId
+    } else if (overId !== null) {
+      const overItem = flatSidebar.find((item) => item.key === overId)
+      if (overItem !== undefined) {
+        hoveredFolderRangeId = overItem.type === 'folder' ? overItem.id : overItem.folderId
+      }
+    }
+
+    if (autoExpandedFolderIds.size > 0) {
+      const shouldCollapseSome = [...autoExpandedFolderIds].some(
+        (id) => id !== hoveredFolderRangeId,
+      )
+      if (shouldCollapseSome) {
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        setAutoExpandedFolderIds((prev) => {
+          const next = new Set<number>()
+          for (const id of prev) {
+            if (id === hoveredFolderRangeId) {
+              next.add(id)
+            }
+          }
+          return next.size === prev.size ? prev : next
+        })
+      }
+    }
+
+    if (
+      sidebarHover?.kind === 'folder' &&
+      collapsedFolderIds.has(sidebarHover.folderId) &&
+      !autoExpandedFolderIds.has(sidebarHover.folderId)
+    ) {
+      const targetFolderId = sidebarHover.folderId
+      if (autoExpandTimerRef.current?.folderId !== targetFolderId) {
+        clearAutoExpandTimer()
+        const timer = setTimeout(() => {
+          setAutoExpandedFolderIds((prev) => {
+            if (prev.has(targetFolderId)) {
+              return prev
+            }
+            const next = new Set(prev)
+            next.add(targetFolderId)
+            return next
+          })
+        }, 1000)
+        autoExpandTimerRef.current = { folderId: targetFolderId, timer }
+      }
+    } else {
+      clearAutoExpandTimer()
+    }
+  }, [
+    activeDrag,
+    autoExpandedFolderIds,
+    clearAutoExpandTimer,
+    collapsedFolderIds,
+    flatSidebar,
+    overId,
+    sidebarHover,
+  ])
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
       const currentDrag = activeDrag
       const { over } = event
+      const endDeltaY = event.delta.y
       resetDragState()
 
       if (currentDrag === null || over === null) {
@@ -1638,14 +1762,15 @@ export default function ThreeColumnLayout() {
         currentDrag.kind === 'sidebar-list'
           ? sidebarListId(currentDrag.list.id)
           : sidebarFolderId(currentDrag.folder.id)
-      const dropProjection = projectSidebarDrop(
-        flatSidebar,
-        activeKey,
-        String(over.id),
-        event.delta.x,
-        SIDEBAR_INDENT_WIDTH,
-      )
-      if (dropProjection === null) {
+      const ratio =
+        over.rect.height > 0
+          ? Math.max(
+              0,
+              Math.min(1, (dragStartYRef.current + endDeltaY - over.rect.top) / over.rect.height),
+            )
+          : 0.5
+      const endHover = resolveSidebarHover(flatSidebar, activeKey, String(over.id), ratio)
+      if (endHover === null) {
         return
       }
 
@@ -1653,7 +1778,7 @@ export default function ThreeColumnLayout() {
         currentDrag.kind === 'sidebar-list'
           ? { type: 'list', id: currentDrag.list.id }
           : { type: 'folder', id: currentDrag.folder.id }
-      const plan = planSidebarDrop(tree, activeRef, dropProjection.target)
+      const plan = planSidebarDrop(tree, activeRef, endHover.target)
       if (plan !== null) {
         if (currentDrag.kind === 'sidebar-list' && plan.order.folderId !== null) {
           expandFolder(plan.order.folderId)
@@ -1689,7 +1814,7 @@ export default function ThreeColumnLayout() {
                 onSelect={handleSelectSelection}
                 lists={lists}
                 flatSidebar={flatSidebar}
-                projected={projected}
+                sidebarHover={sidebarHover}
                 collapsedFolderIds={effectiveCollapsedFolderIds}
                 archivedCollapsed={archivedCollapsed}
                 onToggleFolder={toggleFolder}
@@ -1814,8 +1939,20 @@ export default function ThreeColumnLayout() {
       </section>
 
       <DragOverlay>
-        {activeDrag?.kind === 'task' && (
-          <div className={styles.dragOverlay}>{activeDrag.task.title}</div>
+        {activeDrag !== null && (
+          <div
+            className={
+              sidebarHover?.kind === 'folder'
+                ? `${styles.dragOverlay} ${styles.dragOverlayDimmed}`
+                : styles.dragOverlay
+            }
+          >
+            {activeDrag.kind === 'task'
+              ? activeDrag.task.title
+              : activeDrag.kind === 'sidebar-list'
+                ? activeDrag.list.name
+                : activeDrag.folder.name}
+          </div>
         )}
       </DragOverlay>
       </DndContext>
