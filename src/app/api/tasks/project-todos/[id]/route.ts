@@ -1,14 +1,13 @@
 import { getProjectTodoDetail, removeManualProjectTodoSource } from '@/modules/tasks/server/projectTodos'
 import { errorResponse, handleError } from '@/app/api/_lib/http'
-
-const PROJECT_ID_RE = /^[A-Za-z0-9_-]{12}$/
+import { PROJECT_TODO_ID_PATTERN } from '@/modules/tasks/lib/projectTodos'
 
 export async function GET(
   _request: Request,
   ctx: RouteContext<'/api/tasks/project-todos/[id]'>,
 ): Promise<Response> {
   const { id } = await ctx.params
-  if (!PROJECT_ID_RE.test(id)) {
+  if (!PROJECT_TODO_ID_PATTERN.test(id)) {
     return errorResponse(400, 'VALIDATION_FAILED', 'Invalid project id', { projectId: 'invalid' })
   }
 
@@ -24,7 +23,7 @@ export async function DELETE(
   ctx: RouteContext<'/api/tasks/project-todos/[id]'>,
 ): Promise<Response> {
   const { id } = await ctx.params
-  if (!PROJECT_ID_RE.test(id)) {
+  if (!PROJECT_TODO_ID_PATTERN.test(id)) {
     return errorResponse(400, 'VALIDATION_FAILED', 'Invalid project id', { projectId: 'invalid' })
   }
 
