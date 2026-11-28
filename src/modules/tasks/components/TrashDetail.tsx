@@ -1,10 +1,9 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import ConfirmDialog from './ConfirmDialog'
+import ReadOnlyChecklist from './ReadOnlyChecklist'
 import { useRecurrenceRule } from './RecurrenceSummary'
-import TaskListSkeleton from './TaskListSkeleton'
-import type { ChecklistItem } from '@/modules/tasks/lib/checklist'
 import { formatListDate, formatListDay, formatLongDate } from '@/modules/tasks/lib/date'
-import { generalMessage, readApiError, type ApiError } from '@/modules/tasks/lib/errors'
+import { type ApiError } from '@/modules/tasks/lib/errors'
 import { describeRule } from '@/modules/tasks/lib/recurrence'
 import { priorityLevel, type Task } from '@/modules/tasks/lib/tasks'
 import { localDate } from '@/platform/date'
@@ -40,47 +39,6 @@ function TrashDetailContent({
   const purgeButtonRef = useRef<HTMLButtonElement>(null)
   const restorePendingRef = useRef(false)
   const checklistLabelId = useId()
-
-  const [items, setItems] = useState<ChecklistItem[]>([])
-  const [checklistLoading, setChecklistLoading] = useState(true)
-  const [checklistFailed, setChecklistFailed] = useState(false)
-
-  useEffect(() => {
-    let ignore = false
-    void (async () => {
-      try {
-        const response = await fetch(`/api/tasks/tasks/${task.id}/checklist-items`)
-        if (ignore) {
-          return
-        }
-        if (!response.ok) {
-          const failure = await readApiError(response)
-          if (!ignore) {
-            setChecklistFailed(true)
-            onError(failure.kind === 'general' ? generalMessage(failure.code) : null)
-          }
-          return
-        }
-        const loaded = (await response.json()) as ChecklistItem[]
-        if (!ignore) {
-          setItems(loaded)
-          setChecklistFailed(false)
-        }
-      } catch {
-        if (!ignore) {
-          setChecklistFailed(true)
-          onError(generalMessage('NETWORK'))
-        }
-      } finally {
-        if (!ignore) {
-          setChecklistLoading(false)
-        }
-      }
-    })()
-    return () => {
-      ignore = true
-    }
-  }, [onError, task.id])
 
   const ruleSnapshot = useRecurrenceRule(task.recurrenceRuleId, tasksVersion, onError)
   const ruleState = ruleSnapshot?.state ?? null
@@ -140,29 +98,7 @@ function TrashDetailContent({
         <span className={styles.fieldLabel} id={checklistLabelId}>
           檢查項目
         </span>
-        {checklistLoading && <TaskListSkeleton />}
-        {!checklistLoading && !checklistFailed && items.length === 0 && (
-          <p className={styles.muted}>還沒有檢查項目</p>
-        )}
-        {!checklistLoading && items.length > 0 && (
-          <ul className={styles.checklist} aria-labelledby={checklistLabelId}>
-            {items.map((item) => {
-              const done = item.completedAt !== null
-              return (
-                <li
-                  key={item.id}
-                  className={done ? `${styles.checklistItem} ${styles.checklistDone}` : styles.checklistItem}
-                >
-                  <span
-                    className={done ? `${styles.checkBox} ${styles.checkBoxChecked}` : styles.checkBox}
-                    aria-hidden="true"
-                  />
-                  <span className={styles.checklistTitle}>{item.title}</span>
-                </li>
-              )
-            })}
-          </ul>
-        )}
+        <ReadOnlyChecklist taskId={task.id} labelId={checklistLabelId} onError={onError} />
       </div>
 
       <div className={styles.field}>

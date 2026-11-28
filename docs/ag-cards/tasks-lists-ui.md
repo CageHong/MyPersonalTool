@@ -138,3 +138,12 @@
 - 已歸檔清單的右欄唯讀呈現(`TaskDetail` 的 `readOnly` 分支)要顯示唯讀的 checklist,比照 `TrashDetail` 的做法(能共用就抽出共用,不要複製一份)。沒有 checklist 時照 `TrashDetail` 的空狀態。
 - 可以改的檔案:`TaskDetail.tsx`、`TrashDetail.tsx` 與它們的 CSS;若抽出共用元件,新增在 `components/`。
 - 完成條件同上(`typegen`、`tsc`、`lint`、`test`),並在沙盒點進一個已歸檔清單、選取有 checklist 的任務確認畫面。在下面補一段「追加回報」後 commit,然後停下。
+
+## 追加回報(Gemini 填寫)
+- 做了什麼:
+  - 新增 `src/modules/tasks/components/ReadOnlyChecklist.tsx` + `.module.css`:抽出共用的唯讀檢查項目元件(含載入骨架、錯誤回報、`還沒有檢查項目` 空狀態與靜態勾選外觀)。
+  - `src/modules/tasks/components/TrashDetail.tsx` + `.module.css`:改用 `ReadOnlyChecklist`,移除重複的抓取與渲染邏輯。
+  - `src/modules/tasks/components/TaskDetail.tsx`:`readOnly` 分支加入 `ReadOnlyChecklist`。
+- 驗證結果:
+  - `npx next typegen && npx tsc --noEmit && npm run lint && npm test` 全過(772/772 測試通過)。
+  - 沙盒 dev server 搭配 Headless Chrome 實測已歸檔清單內含兩筆檢查項目(已勾與未勾各一)的任務,右欄正確顯示唯讀檢查項目且無任何互動輸入框(測試資料已清理)。

@@ -4,6 +4,7 @@ import DueDateTrigger from './DueDateTrigger'
 import { ListPickerDropdown } from './ListPickerMenu'
 import PriorityMenu from './PriorityMenu'
 import RecurrenceSummary, { useRecurrenceRule } from './RecurrenceSummary'
+import ReadOnlyChecklist from './ReadOnlyChecklist'
 import ReminderEditor from './ReminderEditor'
 import TaskChecklist from './TaskChecklist'
 import TaskNotesField from './TaskNotesField'
@@ -108,6 +109,17 @@ export default function TaskDetail({
           <p className={task.notes ? styles.readonlyNotes : styles.readonlyMuted}>
             {task.notes || '沒有描述'}
           </p>
+        </div>
+
+        <div className={styles.field}>
+          <span className={styles.fieldLabel} id={`${errorIdPrefix}-readonly-checklist-label`}>
+            檢查項目
+          </span>
+          <ReadOnlyChecklist
+            taskId={task.id}
+            labelId={`${errorIdPrefix}-readonly-checklist-label`}
+            onError={onChecklistError}
+          />
         </div>
 
         <div className={styles.field}>
