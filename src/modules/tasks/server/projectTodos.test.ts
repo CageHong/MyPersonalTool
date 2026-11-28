@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, test } from 'node:test'
-import { discoverProjectTodoSources, loadProjectTodosConfig } from './projectTodos'
+import { discoverProjectTodoSources, listProjectTodoSources, loadProjectTodosConfig } from './projectTodos'
 
 // 規格:docs/tasks/decisions.md §6l(來源、設定檔、檔案消失)
 // 名稱一律虛構;排序用 ASCII 名稱,避免依賴語系
@@ -131,4 +131,47 @@ describe('loadProjectTodosConfig', () => {
       assert.throws(() => loadProjectTodosConfig(file))
     })
   }
+})
+
+describe('listProjectTodoSources', () => {
+  test('設定檔不存在時回 configured: false 與空陣列', () => {
+    assert.deepEqual(listProjectTodoSources(join(base, 'missing.json')), {
+      configured: false,
+      projects: [],
+    })
+  })
+
+  test('計算 openCount（不含子任務與已完成）與 issueCount（錯誤 + 警告）；missing 時皆為 0', () => {
+    const alpha = touch('dev', 'alpha', 'OB_alpha', '待辦.md')
+    writeFileSync(
+      alpha,
+      [
+        '## Week',
+        '- [ ] 母任務一',
+        '    - [ ] 子任務一',
+        '- [x] 已完成母任務',
+        '    - [ ] 未完成子任務（警告）',
+        '- [ ] 母任務二',
+        '非任務文字（錯誤）',
+      ].join('\n'),
+    )
+    const gone = join(base, 'docs', 'gone', 'OB_gone', '待辦.md')
+    const cfg = join(base, 'project-todos.json')
+    writeFileSync(cfg, JSON.stringify({ roots: [join(base, 'dev')], files: [gone] }))
+
+    const result = listProjectTodoSources(cfg)
+    assert.equal(result.configured, true)
+    assert.deepEqual(
+      result.projects.map((p) => ({
+        name: p.name,
+        missing: p.missing,
+        openCount: p.openCount,
+        issueCount: p.issueCount,
+      })),
+      [
+        { name: 'alpha', missing: false, openCount: 2, issueCount: 2 },
+        { name: 'gone', missing: true, openCount: 0, issueCount: 0 },
+      ],
+    )
+  })
 })

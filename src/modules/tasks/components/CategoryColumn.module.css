@@ -69,6 +69,32 @@
   flex-direction: column;
 }
 
+.projectsSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.projectsEmpty {
+  padding: var(--space-1) var(--space-2);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.projectMissing {
+  flex-shrink: 0;
+  color: var(--color-error-text);
+  font-size: var(--text-xs);
+  font-weight: normal;
+}
+
+.projectWarning {
+  flex-shrink: 0;
+  color: var(--color-warning-text);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
 .sectionHeader {
   position: relative;
   display: flex;

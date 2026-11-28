@@ -18,6 +18,9 @@ import CategoryColumn from './CategoryColumn'
 import HabitBlock from './HabitBlock'
 import HabitDetail from './HabitDetail'
 import HabitList from './HabitList'
+import ProjectDueSection from './ProjectDueSection'
+import ProjectTodoDetail from './ProjectTodoDetail'
+import ProjectTodoList from './ProjectTodoList'
 import RemindersView from './RemindersView'
 import ResizeHandle from './ResizeHandle'
 import {
@@ -51,6 +54,7 @@ import {
   habitMessage,
   listMessage,
   NETWORK_ERROR,
+  projectTodoMessage,
   readApiError,
   trashMessage,
   type ApiError,
@@ -60,6 +64,7 @@ import {
   newTaskDefaults,
   parseSelection,
   parseStoredListsCollapse,
+  resolveProjectSelection,
   resolveSelection,
   selectionListKey,
   sidebarCounts,
@@ -67,6 +72,15 @@ import {
   type ListsResponse,
   type Selection,
 } from '@/modules/tasks/lib/lists'
+import {
+  filterProjectTodosByScope,
+  findProjectTodoByLine,
+  type ProjectTodoDatedResponse,
+  type ProjectTodoDetailResponse,
+  type ProjectTodoDueItem,
+  type ProjectTodoSummary,
+  type ProjectTodosListResponse,
+} from '@/modules/tasks/lib/projectTodos'
 import {
   flattenSidebar,
   planSidebarDrop,
@@ -90,7 +104,7 @@ import {
   type NotificationSettings,
   type UpcomingNotificationItem,
 } from '@/modules/tasks/lib/reminders'
-import { earliestIncomplete, filterTasks, VIEWS, type ViewId } from '@/modules/tasks/lib/views'
+import { DEFAULT_VIEW, earliestIncomplete, filterTasks, VIEWS, type ViewId } from '@/modules/tasks/lib/views'
 import type { NewTask, Task, TaskPatch } from '@/modules/tasks/lib/tasks'
 
 // 泛用錯誤才有整段訊息可顯示;欄位錯誤由出錯的欄位自己畫在下面
@@ -273,10 +287,30 @@ export default function ThreeColumnLayout() {
   const [recurrenceRules, setRecurrenceRules] = useState<RecurrenceRuleView[]>([])
   const [remindersLoading, setRemindersLoading] = useState(true)
 
+  const [projectTodosConfigured, setProjectTodosConfigured] = useState(false)
+  const [projectTodos, setProjectTodos] = useState<ProjectTodoSummary[]>([])
+  const [projectTodosLoading, setProjectTodosLoading] = useState(true)
+  const [projectDetail, setProjectDetail] = useState<ProjectTodoDetailResponse | null>(null)
+  const [projectSyncing, setProjectSyncing] = useState(false)
+  const [datedProjectTodos, setDatedProjectTodos] = useState<ProjectTodoDueItem[]>([])
+  const removedProjectRedirectRef = useRef<string | null>(null)
+
   const today = useToday()
   const rawSelection = parseSelection(searchParams)
-  const selection = listsLoading ? rawSelection : resolveSelection(rawSelection, lists)
+  const listResolvedSelection = listsLoading ? rawSelection : resolveSelection(rawSelection, lists)
+  const selection = projectTodosLoading
+    ? listResolvedSelection
+    : resolveProjectSelection(listResolvedSelection, projectTodos, projectTodosConfigured)
   const view = selection.kind === 'view' ? selection.view : null
+  const activeProjectId = selection.kind === 'project' ? selection.projectId : null
+
+  const [projectDetailLoading, setProjectDetailLoading] = useState(activeProjectId !== null)
+  const [lastProjectId, setLastProjectId] = useState<string | null>(activeProjectId)
+  if (activeProjectId !== lastProjectId) {
+    setLastProjectId(activeProjectId)
+    setProjectDetailLoading(activeProjectId !== null)
+  }
+
   const selectedList =
     selection.kind === 'list'
       ? (lists.lists.find((l) => l.id === selection.listId) ??
@@ -285,11 +319,17 @@ export default function ThreeColumnLayout() {
   const isArchivedList = selectedList?.archivedAt != null
   const archivedListIds = new Set(lists.archived.map((l) => l.id))
   const selectionKey =
-    selection.kind === 'list' ? `list:${selection.listId}` : selection.view
+    selection.kind === 'list'
+      ? `list:${selection.listId}`
+      : selection.kind === 'project'
+        ? `project:${selection.projectId}`
+        : selection.view
   const taskListTitle =
     selection.kind === 'list'
       ? (selectedList?.name ?? '')
-      : (VIEWS.find((item) => item.id === selection.view)?.label ?? '')
+      : selection.kind === 'project'
+        ? ''
+        : (VIEWS.find((item) => item.id === selection.view)?.label ?? '')
   const newTaskDefaultValues = newTaskDefaults(selection, today)
   const sidebarCountMap = sidebarCounts(tasks, lists, today)
   const activeRuleIds = new Set(recurrenceRules.map((rule) => rule.id))
@@ -310,7 +350,12 @@ export default function ThreeColumnLayout() {
 
   // 篩選在前端做,GET /api/tasks/tasks 照舊拿全部。重複實例每條規則只剩一個代表,
   // 非代表的實例不在 visibleTasks 裡,所以也選不到(網址上的 task 會被下面的 effect 清掉)
-  const scope = selection.kind === 'list' ? { listId: selection.listId } : selection.view
+  const scope =
+    selection.kind === 'list'
+      ? { listId: selection.listId }
+      : selection.kind === 'project'
+        ? 'open'
+        : selection.view
   const { tasks: visibleTasks, overdueCounts } = filterTasks(tasks, scope, today, archivedListIds)
 
   // 分組、排序、置頂只決定畫面上的區塊與順序,不改變「看得到哪些任務」;選取仍從 visibleTasks 找
@@ -335,6 +380,18 @@ export default function ThreeColumnLayout() {
   const selectedHabit =
     view === 'habits' ? displayHabits.find((habit) => habit.id === selectedHabitId) : undefined
 
+  // 專案待辦的選取:?view=project&project=<id>&line=<line>
+  const selectedProjectLine =
+    selection.kind === 'project' ? parseSelectedId(searchParams.get('line')) : null
+  const activeProjectDetail =
+    selection.kind === 'project' && projectDetail?.project.id === selection.projectId
+      ? projectDetail
+      : null
+  const selectedProjectItem =
+    activeProjectDetail !== null && selectedProjectLine !== null
+      ? findProjectTodoByLine(activeProjectDetail.groups, selectedProjectLine)
+      : null
+
   // 選取狀態只存在網址裡,不放元件 state;複製既有參數,之後加的 view 才不會被洗掉
   const replaceParams = useCallback(
     (mutateParams: (params: URLSearchParams) => void) => {
@@ -356,15 +413,44 @@ export default function ThreeColumnLayout() {
     [replaceParams],
   )
 
+  const handleSelectProjectLine = useCallback(
+    (line: number) => replaceParams((params) => params.set('line', String(line))),
+    [replaceParams],
+  )
+
+  const handleOpenProjectDueItem = useCallback(
+    (projectId: string, line: number) =>
+      replaceParams((params) => {
+        params.set('view', 'project')
+        params.set('project', projectId)
+        params.set('line', String(line))
+        params.delete('list')
+        params.delete('task')
+        params.delete('habit')
+      }),
+    [replaceParams],
+  )
+
   const handleSelectSelection = useCallback(
     (next: Selection) =>
       replaceParams((params) => {
         if (next.kind === 'list') {
           params.set('view', 'list')
           params.set('list', String(next.listId))
+          params.delete('project')
+          params.delete('line')
+        } else if (next.kind === 'project') {
+          params.set('view', 'project')
+          params.set('project', next.projectId)
+          params.delete('list')
+          params.delete('task')
+          params.delete('habit')
+          params.delete('line')
         } else {
           params.set('view', next.view)
           params.delete('list')
+          params.delete('project')
+          params.delete('line')
         }
       }),
     [replaceParams],
@@ -488,6 +574,18 @@ export default function ThreeColumnLayout() {
   )
 
   const handleCloseDrawer = useCallback(() => {
+    if (selection.kind === 'project') {
+      const targetLine = selectedProjectLine
+      replaceParams((params) => params.delete('line'))
+      if (targetLine !== null) {
+        tasksColumnRef.current
+          ?.querySelector<HTMLElement>(
+            `[data-project-line="${targetLine}"] [data-task-control="row"]`,
+          )
+          ?.focus()
+      }
+      return
+    }
     if (view === 'habits') {
       const targetId = selectedHabitId
       replaceParams((params) => params.delete('habit'))
@@ -505,7 +603,7 @@ export default function ThreeColumnLayout() {
         ?.querySelector<HTMLElement>(`li[data-task-id="${targetId}"] [data-task-control="row"]`)
         ?.focus()
     }
-  }, [replaceParams, selectedHabitId, selectedId, view])
+  }, [replaceParams, selectedHabitId, selectedId, selectedProjectLine, selection.kind, view])
 
   const refetchRules = useCallback(async (): Promise<ApiError | null> => {
     const response = await fetch('/api/tasks/recurrence-rules')
@@ -578,6 +676,169 @@ export default function ThreeColumnLayout() {
     })
     return null
   }, [])
+
+  const refetchProjectTodos = useCallback(
+    async (signal?: AbortSignal): Promise<ApiError | null> => {
+      const response = await fetch('/api/tasks/project-todos', { signal })
+      if (!response.ok) {
+        return await readApiError(response)
+      }
+      const next = (await response.json()) as ProjectTodosListResponse
+      setProjectTodosConfigured(next.configured)
+      setProjectTodos(next.projects)
+      return null
+    },
+    [],
+  )
+
+  const refetchProjectDetail = useCallback(
+    async (projectId: string, signal?: AbortSignal): Promise<ApiError | null> => {
+      const response = await fetch(`/api/tasks/project-todos/${projectId}`, { signal })
+      if (!response.ok) {
+        return await readApiError(response)
+      }
+      const next = (await response.json()) as ProjectTodoDetailResponse
+      setProjectDetail(next)
+      return null
+    },
+    [],
+  )
+
+  const refetchDatedProjectTodos = useCallback(
+    async (signal?: AbortSignal): Promise<ApiError | null> => {
+      const response = await fetch('/api/tasks/project-todos/dated', { signal })
+      if (!response.ok) {
+        return await readApiError(response)
+      }
+      const next = (await response.json()) as ProjectTodoDatedResponse
+      setDatedProjectTodos(next.items)
+      return null
+    },
+    [],
+  )
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const failure = await refetchProjectTodos()
+        if (failure !== null) {
+          setError(
+            failure.kind === 'general'
+              ? projectTodoMessage(failure.code)
+              : generalMessage('VALIDATION_FAILED'),
+          )
+        }
+      } catch {
+        setError(generalMessage('NETWORK'))
+      } finally {
+        setProjectTodosLoading(false)
+      }
+    })()
+  }, [refetchProjectTodos])
+
+  // 網址指到不存在的專案或未設定專案待辦時回到預設視圖
+  useEffect(() => {
+    if (rawSelection.kind !== 'project') {
+      removedProjectRedirectRef.current = null
+      return
+    }
+    if (projectTodosLoading || selection.kind !== 'view') {
+      return
+    }
+    if (removedProjectRedirectRef.current === rawSelection.projectId) {
+      return
+    }
+    replaceParams((params) => {
+      params.set('view', selection.view)
+      params.delete('project')
+      params.delete('line')
+    })
+  }, [projectTodosLoading, rawSelection, replaceParams, selection])
+
+  // 進入或切換專案清單時抓單一專案詳情，並一併重抓左欄計數與警告狀態
+  useEffect(() => {
+    if (activeProjectId === null) {
+      return
+    }
+    const controller = new AbortController()
+    void (async () => {
+      try {
+        const [detailFailure, listFailure] = await Promise.all([
+          refetchProjectDetail(activeProjectId, controller.signal),
+          refetchProjectTodos(controller.signal),
+        ])
+        if (!controller.signal.aborted) {
+          const failure = detailFailure ?? listFailure
+          setError(
+            failure === null
+              ? null
+              : failure.kind === 'general'
+                ? projectTodoMessage(failure.code)
+                : generalMessage('VALIDATION_FAILED'),
+          )
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setError(generalMessage('NETWORK'))
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setProjectDetailLoading(false)
+        }
+      }
+    })()
+    return () => {
+      controller.abort()
+    }
+  }, [activeProjectId, refetchProjectDetail, refetchProjectTodos])
+
+  // 同步後若行號找不到對應項目，從網址移除 line 讓右欄回到空狀態
+  useEffect(() => {
+    if (
+      activeProjectId === null ||
+      projectDetailLoading ||
+      activeProjectDetail === null ||
+      selectedProjectLine === null ||
+      selectedProjectItem !== null
+    ) {
+      return
+    }
+    replaceParams((params) => params.delete('line'))
+  }, [
+    activeProjectDetail,
+    activeProjectId,
+    projectDetailLoading,
+    replaceParams,
+    selectedProjectItem,
+    selectedProjectLine,
+  ])
+
+  // 今天 / 未來 7 天且已設定專案待辦時抓取有截止日的專案項目
+  useEffect(() => {
+    if (!projectTodosConfigured || (view !== 'today' && view !== 'next7')) {
+      return
+    }
+    const controller = new AbortController()
+    void (async () => {
+      try {
+        const failure = await refetchDatedProjectTodos(controller.signal)
+        if (!controller.signal.aborted && failure !== null) {
+          setError(
+            failure.kind === 'general'
+              ? projectTodoMessage(failure.code)
+              : generalMessage('VALIDATION_FAILED'),
+          )
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setError(generalMessage('NETWORK'))
+        }
+      }
+    })()
+    return () => {
+      controller.abort()
+    }
+  }, [projectTodosConfigured, refetchDatedProjectTodos, view])
 
   useEffect(() => {
     void (async () => {
@@ -1375,6 +1636,73 @@ export default function ThreeColumnLayout() {
     [mutateLists],
   )
 
+  const handleSyncProjectTodo = useCallback(() => {
+    if (activeProjectId === null) {
+      return
+    }
+    setProjectSyncing(true)
+    void (async () => {
+      try {
+        const [detailFailure, listFailure] = await Promise.all([
+          refetchProjectDetail(activeProjectId),
+          refetchProjectTodos(),
+        ])
+        const failure = detailFailure ?? listFailure
+        setError(
+          failure === null
+            ? null
+            : failure.kind === 'general'
+              ? projectTodoMessage(failure.code)
+              : generalMessage('VALIDATION_FAILED'),
+        )
+      } catch {
+        setError(generalMessage('NETWORK'))
+      } finally {
+        setProjectSyncing(false)
+      }
+    })()
+  }, [activeProjectId, refetchProjectDetail, refetchProjectTodos])
+
+  const handleRemoveProjectTodo = useCallback(
+    async (projectId: string) => {
+      await enqueue(async () => {
+        try {
+          const response = await fetch(`/api/tasks/project-todos/${projectId}`, {
+            method: 'DELETE',
+          })
+          if (!response.ok) {
+            const failure = await readApiError(response)
+            setError(
+              failure.kind === 'general'
+                ? projectTodoMessage(failure.code)
+                : generalMessage('VALIDATION_FAILED'),
+            )
+            return
+          }
+          removedProjectRedirectRef.current = projectId
+          const listFailure = await refetchProjectTodos()
+          if (listFailure !== null) {
+            setError(
+              listFailure.kind === 'general'
+                ? projectTodoMessage(listFailure.code)
+                : generalMessage('VALIDATION_FAILED'),
+            )
+            return
+          }
+          setError(null)
+          replaceParams((params) => {
+            params.set('view', DEFAULT_VIEW)
+            params.delete('project')
+            params.delete('line')
+          })
+        } catch {
+          setError(generalMessage('NETWORK'))
+        }
+      })
+    },
+    [enqueue, refetchProjectTodos, replaceParams],
+  )
+
   const handleSaveNotificationSettings = useCallback(
     (next: NotificationSettings): Promise<ApiError | null> =>
       enqueue(async () => {
@@ -1436,12 +1764,28 @@ export default function ThreeColumnLayout() {
       <HabitBlock habits={displayHabits} onStep={stepHabit} />
     ) : undefined
 
+  const visibleDatedProjectTodos =
+    projectTodosConfigured && (view === 'today' || view === 'next7')
+      ? filterProjectTodosByScope(datedProjectTodos, view, today)
+      : []
+
+  const projectSection =
+    visibleDatedProjectTodos.length > 0 ? (
+      <ProjectDueSection
+        items={visibleDatedProjectTodos}
+        today={today}
+        onSelectItem={handleOpenProjectDueItem}
+      />
+    ) : undefined
+
   const hasSelection =
-    view === 'habits'
-      ? selectedHabit !== undefined
-      : view === 'reminders'
-        ? false
-        : selectedTask !== undefined
+    selection.kind === 'project'
+      ? selectedProjectItem !== null
+      : view === 'habits'
+        ? selectedHabit !== undefined
+        : view === 'reminders'
+          ? false
+          : selectedTask !== undefined
   const drawerOpen = effective.rightCollapsed && hasSelection
   const showDetailColumn = view !== 'reminders' && (!effective.rightCollapsed || drawerOpen)
 
@@ -1831,6 +2175,8 @@ export default function ThreeColumnLayout() {
                 onCreateFolder={handleCreateFolder}
                 onUpdateFolder={handleUpdateFolder}
                 onDeleteFolder={handleDeleteFolder}
+                projectTodosConfigured={projectTodosConfigured}
+                projectTodos={projectTodos}
               />
             </section>
             <div className={styles.handleAnchor}>
@@ -1850,13 +2196,15 @@ export default function ThreeColumnLayout() {
           ref={tasksColumnRef}
           tabIndex={-1}
           aria-label={
-            view === 'habits'
-              ? '習慣清單'
-              : view === 'reminders'
-                ? '提醒'
-                : view === 'trash'
-                  ? '垃圾桶'
-                  : '任務清單'
+            selection.kind === 'project'
+              ? '專案待辦'
+              : view === 'habits'
+                ? '習慣清單'
+                : view === 'reminders'
+                  ? '提醒'
+                  : view === 'trash'
+                    ? '垃圾桶'
+                    : '任務清單'
           }
           className={
             effective.rightCollapsed || view === 'reminders'
@@ -1864,7 +2212,23 @@ export default function ThreeColumnLayout() {
               : `${styles.column} ${styles.tasks}`
           }
         >
-        {view === 'reminders' ? (
+        {selection.kind === 'project' ? (
+          <ProjectTodoList
+            project={activeProjectDetail?.project}
+            groups={activeProjectDetail?.groups ?? []}
+            issues={activeProjectDetail?.issues ?? []}
+            today={today}
+            loading={projectDetailLoading}
+            syncing={projectSyncing}
+            error={error}
+            selectedLine={selectedProjectLine}
+            onSelectLine={handleSelectProjectLine}
+            onSync={handleSyncProjectTodo}
+            onRemoveManual={handleRemoveProjectTodo}
+            leftToggle={leftToggle}
+            rightToggle={drawerOpen ? undefined : rightToggle}
+          />
+        ) : view === 'reminders' ? (
           <RemindersView
             settings={notificationSettings}
             upcoming={upcomingNotifications}
@@ -1932,6 +2296,7 @@ export default function ThreeColumnLayout() {
             onToggle={handleToggle}
             onMoveTask={handleMoveTask}
             habitBlock={habitBlock}
+            projectSection={projectSection}
             leftToggle={leftToggle}
             rightToggle={drawerOpen ? undefined : rightToggle}
           />
@@ -1986,7 +2351,18 @@ export default function ThreeColumnLayout() {
           )}
           {/* key 換掉 = 換任務就重新掛載:欄位錯誤與確認彈窗的狀態自動回到初始值,
               不必用 effect 偵測 task.id 變化 */}
-          {view === 'habits' ? (
+          {selection.kind === 'project' ? (
+            <ProjectTodoDetail
+              key={
+                selectedProjectItem !== null && activeProjectDetail !== null
+                  ? `${activeProjectDetail.project.id}:${selectedProjectLine}`
+                  : 'empty'
+              }
+              project={activeProjectDetail?.project}
+              selected={selectedProjectItem}
+              today={today}
+            />
+          ) : view === 'habits' ? (
             // 同一個理由:換習慣就重新掛載,草稿、欄位錯誤、確認彈窗隨卸載清除
             <HabitDetail
               key={selectedHabit?.id ?? 'empty'}

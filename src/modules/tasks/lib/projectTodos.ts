@@ -73,6 +73,42 @@ export type ProjectTodoDueItem = {
   parentTitle: string | null
 }
 
+export const PROJECT_TODO_ID_PATTERN = /^[A-Za-z0-9_-]{12}$/
+
+export type ProjectTodoSummary = ProjectTodoSource & {
+  openCount: number
+  issueCount: number
+}
+
+export type ProjectTodosListResponse = {
+  configured: boolean
+  projects: ProjectTodoSummary[]
+}
+
+export type ProjectTodoDetailResponse = {
+  project: ProjectTodoSource
+  groups: ProjectTodoGroup[]
+  issues: ProjectTodoIssue[]
+}
+
+export type ProjectTodoDatedResponse = {
+  configured: boolean
+  items: ProjectTodoDueItem[]
+}
+
+export type SelectedProjectTodo =
+  | {
+      kind: 'task'
+      task: ProjectTodoTask
+      groupName: string
+    }
+  | {
+      kind: 'subtask'
+      subtask: ProjectTodoSubtask
+      parentTitle: string
+      groupName: string
+    }
+
 const PRIORITY_BY_TOKEN: Record<string, ProjectTodoPriority> = {
   '⏫': 5,
   '🔼': 3,
@@ -296,4 +332,44 @@ export function filterProjectTodosByScope(
 ): ProjectTodoDueItem[] {
   const until = scope === 'today' ? today : addDays(today, 6)
   return items.filter((item) => item.dueDate <= until)
+}
+
+/**
+ * 計算專案待辦解析結果的未完成最外層任務數與問題總數（錯誤 + 警告）。
+ */
+export function summarizeProjectTodos(parsed: ProjectTodosParseResult): {
+  openCount: number
+  issueCount: number
+} {
+  let openCount = 0
+  for (const group of parsed.groups) {
+    for (const task of group.tasks) {
+      if (!task.done) {
+        openCount += 1
+      }
+    }
+  }
+  return { openCount, issueCount: parsed.issues.length }
+}
+
+/**
+ * 依 1-based 行號從分組清單中尋找對應的任務或子任務。
+ */
+export function findProjectTodoByLine(
+  groups: ProjectTodoGroup[],
+  line: number,
+): SelectedProjectTodo | null {
+  for (const group of groups) {
+    for (const task of group.tasks) {
+      if (task.line === line) {
+        return { kind: 'task', task, groupName: group.name }
+      }
+      for (const subtask of task.subtasks) {
+        if (subtask.line === line) {
+          return { kind: 'subtask', subtask, parentTitle: task.title, groupName: group.name }
+        }
+      }
+    }
+  }
+  return null
 }

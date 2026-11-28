@@ -17,3 +17,21 @@ export default function Checkbox({ tone, ...inputProps }: Props) {
     />
   )
 }
+
+type MarkProps = {
+  checked?: boolean
+  tone?: PriorityLevel['tone']
+}
+
+// 唯讀勾選記號:沿用 Checkbox 樣式但不接受互動
+export function CheckboxMark({ checked = false, tone }: MarkProps) {
+  const classes = [
+    styles.checkbox,
+    checked ? styles.checked : '',
+    !checked && tone !== undefined ? styles[tone] : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  return <span className={classes} aria-hidden="true" />
+}

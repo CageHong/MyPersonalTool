@@ -3,6 +3,7 @@ import { describe, test } from 'node:test'
 import {
   newTaskDefaults,
   parseSelection,
+  resolveProjectSelection,
   resolveSelection,
   selectionListKey,
   sidebarCounts,
@@ -187,9 +188,61 @@ describe('sidebarCounts', () => {
   })
 })
 
-// Selection 的型別本身也是規格的一部分:view 與 list 兩種
+// Selection 的型別本身也是規格的一部分:view、list 與 project 三種
 const _typecheck: Selection[] = [
   { kind: 'view', view: 'today' },
   { kind: 'list', listId: 1 },
+  { kind: 'project', projectId: 'AbcDef12345_' },
 ]
 void _typecheck
+
+describe('project selection', () => {
+  const projectId = 'AbcDef12345_'
+  const projects = [
+    {
+      id: projectId,
+      name: 'alpha',
+      path: '/example/alpha/OB_alpha/待辦.md',
+      origin: 'auto' as const,
+      missing: false,
+      openCount: 2,
+      issueCount: 0,
+    },
+  ]
+
+  test('parseSelection parses valid view=project&project=<12-char id>', () => {
+    assert.deepEqual(parseSelection(params(`view=project&project=${projectId}`)), {
+      kind: 'project',
+      projectId,
+    })
+  })
+
+  test('parseSelection falls back to default view for missing or invalid project id', () => {
+    for (const query of ['view=project', 'view=project&project=short', 'view=project&project=bad!char1234']) {
+      assert.deepEqual(parseSelection(params(query)), { kind: 'view', view: 'open' }, query)
+    }
+  })
+
+  test('resolveProjectSelection keeps existing project when configured, otherwise falls back to default view', () => {
+    assert.deepEqual(resolveProjectSelection({ kind: 'project', projectId }, projects, true), {
+      kind: 'project',
+      projectId,
+    })
+    assert.deepEqual(resolveProjectSelection({ kind: 'project', projectId: 'UnknownId123' }, projects, true), {
+      kind: 'view',
+      view: 'open',
+    })
+    assert.deepEqual(resolveProjectSelection({ kind: 'project', projectId }, projects, false), {
+      kind: 'view',
+      view: 'open',
+    })
+    assert.deepEqual(resolveProjectSelection({ kind: 'view', view: 'today' }, projects, false), {
+      kind: 'view',
+      view: 'today',
+    })
+  })
+
+  test('selectionListKey returns null for project selection', () => {
+    assert.equal(selectionListKey({ kind: 'project', projectId }), null)
+  })
+})

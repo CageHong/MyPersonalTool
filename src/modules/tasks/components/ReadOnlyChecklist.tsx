@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { CheckboxMark } from './Checkbox'
 import TaskListSkeleton from './TaskListSkeleton'
 import type { ChecklistItem } from '@/modules/tasks/lib/checklist'
 import { generalMessage, readApiError } from '@/modules/tasks/lib/errors'
@@ -74,10 +75,7 @@ export default function ReadOnlyChecklist({ taskId, labelId, onError }: Props) {
             key={item.id}
             className={done ? `${styles.checklistItem} ${styles.checklistDone}` : styles.checklistItem}
           >
-            <span
-              className={done ? `${styles.checkBox} ${styles.checkBoxChecked}` : styles.checkBox}
-              aria-hidden="true"
-            />
+            <CheckboxMark checked={done} />
             <span className={styles.checklistTitle}>{item.title}</span>
           </li>
         )

@@ -102,6 +102,8 @@ type Props = {
   onMoveTask: (task: Task, listId: number | null) => Promise<ApiError | null>
   // 今天與全部未完成時,ThreeColumnLayout 傳進來的習慣小區塊;畫在新增列與錯誤之後、任務清單之前
   habitBlock?: ReactNode
+  // 今天與未來 7 天時,ThreeColumnLayout 傳進來的專案待辦區塊;畫在所有一般任務區塊之後
+  projectSection?: ReactNode
   leftToggle?: ReactNode
   rightToggle?: ReactNode
 }
@@ -129,6 +131,7 @@ export default function TaskList({
   onToggle,
   onMoveTask,
   habitBlock,
+  projectSection,
   leftToggle,
   rightToggle,
 }: Props) {
@@ -255,7 +258,7 @@ export default function TaskList({
           不再先顯示一行「載入中…」,免得畫面切換兩次 */}
       {loading && <TaskListSkeleton />}
 
-      {!loading && error === null && tasks.length === 0 && (
+      {!loading && error === null && tasks.length === 0 && !projectSection && (
         <p className={styles.status}>{emptyMessage(allTasks.length, view)}</p>
       )}
 
@@ -307,6 +310,8 @@ export default function TaskList({
           ))}
         </div>
       )}
+
+      {projectSection}
     </div>
   )
 }

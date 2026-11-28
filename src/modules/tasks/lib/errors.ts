@@ -1,3 +1,5 @@
+import type { ProjectTodoIssueReason } from './projectTodos'
+
 // API 錯誤的前端表示法與中文訊息。
 // 分兩種:欄位錯誤(畫面上有欄位可以標示)與泛用錯誤(只能整段顯示)。
 // 錯誤代碼一律在這裡轉成中文,元件不碰原始代碼,也不顯示 API 的英文訊息。
@@ -111,6 +113,30 @@ export function listMessage(code: GeneralCode): string {
 // 清單資料夾寫入的泛用錯誤。404 代表資料夾可能已被刪除
 export function folderMessage(code: GeneralCode): string {
   return code === 'NOT_FOUND' ? '找不到這個資料夾,可能已經被刪除了' : generalMessage(code)
+}
+
+// 專案待辦讀取或移除的泛用錯誤。404 代表專案待辦來源不存在
+export function projectTodoMessage(code: GeneralCode): string {
+  return code === 'NOT_FOUND' ? '找不到這個專案待辦' : generalMessage(code)
+}
+
+const PROJECT_TODO_ISSUE_MESSAGES: Record<ProjectTodoIssueReason, string> = {
+  text_after_group: '分組標題後只能寫任務或空行',
+  deep_heading: '不支援三層以上的標題（###）',
+  bad_indent: '縮排必須是 0 或 4 個空格',
+  bad_status: '任務狀態只能是 [ ] 或 [x]',
+  invalid_date: '截止日格式不正確或日期不存在（應為 📅 YYYY-MM-DD）',
+  task_before_group: '任務必須寫在 ## 分組標題底下',
+  misplaced_field: '欄位標記（📅 / ⏫ / 🔼 / 🔽）必須放在行尾，並與標題以空白隔開',
+  duplicate_field: '同一行重複出現相同的欄位標記',
+  empty_title: '任務標題不能空白',
+  empty_group_name: '## 分組名稱不能空白',
+  orphan_subtask: '子任務前面沒有對應的母任務',
+  done_parent_open_subtask: '母任務已勾選完成，但底下還有未完成的子任務',
+}
+
+export function projectTodoIssueMessage(reason: ProjectTodoIssueReason | string): string {
+  return (PROJECT_TODO_ISSUE_MESSAGES as Record<string, string>)[reason] ?? '格式不符，請檢查這一行的寫法'
 }
 
 // 習慣計數失敗:畫面已經從樂觀值還原成伺服器上的次數,訊息要講明,不能靜靜還原。
