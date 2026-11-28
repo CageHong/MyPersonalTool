@@ -26,18 +26,28 @@ import {
 } from '@/modules/tasks/lib/layout'
 import { useToday } from '@/modules/tasks/lib/useToday'
 import {
+  folderMessage,
   generalMessage,
   habitCountMessage,
   habitMessage,
+  listMessage,
   NETWORK_ERROR,
   readApiError,
   trashMessage,
   type ApiError,
 } from '@/modules/tasks/lib/errors'
+import {
+  newTaskDefaults,
+  parseSelection,
+  resolveSelection,
+  selectionListKey,
+  sidebarCounts,
+  type ListsResponse,
+  type Selection,
+} from '@/modules/tasks/lib/lists'
 import { countOf, stepCounts, type HabitItem, type HabitPatch, type PeriodCount } from '@/modules/tasks/lib/habitView'
 import {
   arrangeTasks,
-  listKeyOf,
   settingsFor,
   type StoredViewSettings,
   type ViewSettings,
@@ -49,7 +59,7 @@ import {
   type NotificationSettings,
   type UpcomingNotificationItem,
 } from '@/modules/tasks/lib/reminders'
-import { earliestIncomplete, filterTasks, parseView, type ViewId } from '@/modules/tasks/lib/views'
+import { earliestIncomplete, filterTasks, VIEWS, type ViewId } from '@/modules/tasks/lib/views'
 import type { NewTask, Task, TaskPatch } from '@/modules/tasks/lib/tasks'
 
 // 泛用錯誤才有整段訊息可顯示;欄位錯誤由出錯的欄位自己畫在下面
@@ -197,6 +207,9 @@ export default function ThreeColumnLayout() {
   // 載入完成前不畫清單:先用預設順序畫、設定到了再重排,列會跳一次
   const [viewSettings, setViewSettings] = useState<StoredViewSettings[]>([])
   const [viewSettingsLoading, setViewSettingsLoading] = useState(true)
+  const [lists, setLists] = useState<ListsResponse>({ folders: [], lists: [], archived: [] })
+  const [listsLoading, setListsLoading] = useState(true)
+  const deletedListRedirectRef = useRef<number | null>(null)
   const [error, setError] = useState<string | null>(null)
   // 寫入排隊:每個動作等前一個(含重抓)結束才開始,所以不必停用任何控制項。
   // 有焦點的元素被停用時瀏覽器會把焦點移到 body;停用也會吞掉寫入期間的點擊。
@@ -229,7 +242,26 @@ export default function ThreeColumnLayout() {
   const [remindersLoading, setRemindersLoading] = useState(true)
 
   const today = useToday()
-  const view = parseView(searchParams.get('view'))
+  const rawSelection = parseSelection(searchParams)
+  const selection = listsLoading ? rawSelection : resolveSelection(rawSelection, lists)
+  const view = selection.kind === 'view' ? selection.view : null
+  const selectedList =
+    selection.kind === 'list'
+      ? (lists.lists.find((l) => l.id === selection.listId) ??
+        lists.archived.find((l) => l.id === selection.listId))
+      : undefined
+  const isArchivedList = selectedList?.archivedAt != null
+  const archivedListIds = new Set(lists.archived.map((l) => l.id))
+  const selectionKey =
+    selection.kind === 'list' ? `list:${selection.listId}` : selection.view
+  const taskListTitle =
+    selection.kind === 'list'
+      ? (selectedList?.name ?? '')
+      : (VIEWS.find((item) => item.id === selection.view)?.label ?? '')
+  const newTaskDefaultValues = newTaskDefaults(selection, today)
+  const sidebarCountMap = sidebarCounts(tasks, lists, today)
+  const activeRuleIds = new Set(recurrenceRules.map((rule) => rule.id))
+
   // 垃圾桶清單:進入 trash 視圖才抓取,不與一般任務混在同一個 state。
   // inTrashView 記上一次渲染是否在垃圾桶視圖:只在跨進或離開 trash 那一次同步更新 trashLoading,
   // 同一視圖內重繪不會觸發額外 render;切進 trash 當下立即設 true,避免載入前網址清理 effect 誤清 ?task=
@@ -246,14 +278,17 @@ export default function ThreeColumnLayout() {
 
   // 篩選在前端做,GET /api/tasks/tasks 照舊拿全部。重複實例每條規則只剩一個代表,
   // 非代表的實例不在 visibleTasks 裡,所以也選不到(網址上的 task 會被下面的 effect 清掉)
-  const { tasks: visibleTasks, overdueCounts } = filterTasks(tasks, view, today, new Set())
+  const scope = selection.kind === 'list' ? { listId: selection.listId } : selection.view
+  const { tasks: visibleTasks, overdueCounts } = filterTasks(tasks, scope, today, archivedListIds)
 
   // 分組、排序、置頂只決定畫面上的區塊與順序,不改變「看得到哪些任務」;選取仍從 visibleTasks 找
-  const listKey = listKeyOf(view)
+  const listKey = selectionListKey(selection)
   const settings = listKey === null ? null : settingsFor(viewSettings, listKey)
   // 設定還沒載入時先不排:TaskList 這時畫骨架,設定到了才第一次畫出清單(首次出現不播過場)
   const sections =
-    settings === null || viewSettingsLoading ? [] : arrangeTasks(visibleTasks, settings, today)
+    settings === null || viewSettingsLoading || listsLoading
+      ? []
+      : arrangeTasks(visibleTasks, settings, today)
 
   const selectedId = parseSelectedId(searchParams.get('task'))
   // 從看得到的那些裡面找:選取的任務被檢視濾掉時,下面的 effect 會清掉 task 參數
@@ -289,8 +324,17 @@ export default function ThreeColumnLayout() {
     [replaceParams],
   )
 
-  const handleSelectView = useCallback(
-    (next: ViewId) => replaceParams((params) => params.set('view', next)),
+  const handleSelectSelection = useCallback(
+    (next: Selection) =>
+      replaceParams((params) => {
+        if (next.kind === 'list') {
+          params.set('view', 'list')
+          params.set('list', String(next.listId))
+        } else {
+          params.set('view', next.view)
+          params.delete('list')
+        }
+      }),
     [replaceParams],
   )
 
@@ -490,6 +534,52 @@ export default function ThreeColumnLayout() {
     },
     [setTrashedTasks],
   )
+
+  const refetchLists = useCallback(async (): Promise<ApiError | null> => {
+    const response = await fetch('/api/tasks/lists')
+    if (!response.ok) {
+      return await readApiError(response)
+    }
+    const next = (await response.json()) as ListsResponse
+    flushSync(() => {
+      setLists(next)
+    })
+    return null
+  }, [])
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const failure = await refetchLists()
+        if (failure !== null) {
+          setError(toGeneralMessage(failure))
+        }
+      } catch {
+        setError(generalMessage('NETWORK'))
+      } finally {
+        setListsLoading(false)
+      }
+    })()
+  }, [refetchLists])
+
+  // 網址指到不存在的自訂清單時回到預設視圖(decisions §6i);刪除目前清單時已切往收集箱,不重複覆寫
+  useEffect(() => {
+    if (rawSelection.kind !== 'list') {
+      deletedListRedirectRef.current = null
+      return
+    }
+    if (listsLoading || selection.kind !== 'view') {
+      return
+    }
+    if (deletedListRedirectRef.current === rawSelection.listId) {
+      return
+    }
+    replaceParams((params) => {
+      params.set('view', selection.view)
+      params.delete('list')
+      params.delete('task')
+    })
+  }, [listsLoading, rawSelection, replaceParams, selection])
 
   const refetchViewSettings = useCallback(async (): Promise<ApiError | null> => {
     const response = await fetch('/api/tasks/list-views')
@@ -1037,7 +1127,7 @@ export default function ThreeColumnLayout() {
   )
 
   const handleUpdateRule = useCallback(
-    (ruleId: number, patch: { excludeFromSummary: boolean }) =>
+    (ruleId: number, patch: { excludeFromSummary?: boolean; listId?: number | null }) =>
       mutate(() =>
         fetch(`/api/tasks/recurrence-rules/${ruleId}`, {
           method: 'PATCH',
@@ -1046,6 +1136,133 @@ export default function ThreeColumnLayout() {
         }),
       ),
     [mutate],
+  )
+
+  const handleMoveTask = useCallback(
+    (target: Task, listId: number | null) =>
+      target.recurrenceRuleId !== null
+        ? handleUpdateRule(target.recurrenceRuleId, { listId })
+        : handleUpdate(target.id, { listId }),
+    [handleUpdate, handleUpdateRule],
+  )
+
+  const mutateLists = useCallback(
+    (
+      request: () => Promise<Response>,
+      options?: {
+        errorMessage?: (failure: ApiError) => string | null
+        refetchAll?: boolean
+        onBeforeRefetch?: () => void
+      },
+    ): Promise<ApiError | null> => {
+      const formatError = options?.errorMessage ?? ((f: ApiError) => (f.kind === 'general' ? listMessage(f.code) : null))
+      return enqueue(async () => {
+        try {
+          const response = await request()
+          if (!response.ok) {
+            const failure = await readApiError(response)
+            const msg = formatError(failure)
+            if (msg !== null) {
+              setError(msg)
+            }
+            return failure
+          }
+          options?.onBeforeRefetch?.()
+          const failure = options?.refetchAll
+            ? ((await Promise.all([refetch(), refetchLists(), refetchViewSettings()])).find(
+                (item) => item !== null,
+              ) ?? null)
+            : await refetchLists()
+          if (failure === null) {
+            void refetchUpcomingNotifications()
+          }
+          setError(failure === null ? null : formatError(failure))
+          return failure
+        } catch {
+          setError(generalMessage('NETWORK'))
+          return NETWORK_ERROR
+        }
+      })
+    },
+    [enqueue, refetch, refetchLists, refetchUpcomingNotifications, refetchViewSettings],
+  )
+
+  const handleCreateList = useCallback(
+    (name: string) =>
+      mutateLists(() =>
+        fetch('/api/tasks/lists', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name }),
+        }),
+      ),
+    [mutateLists],
+  )
+
+  const handleUpdateList = useCallback(
+    (id: number, patch: { name?: string; folderId?: number | null; archived?: boolean }) =>
+      mutateLists(() =>
+        fetch(`/api/tasks/lists/${id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        }),
+      ),
+    [mutateLists],
+  )
+
+  const handleDeleteList = useCallback(
+    (id: number) =>
+      mutateLists(() => fetch(`/api/tasks/lists/${id}`, { method: 'DELETE' }), {
+        refetchAll: true,
+        onBeforeRefetch: () => {
+          if (selection.kind === 'list' && selection.listId === id) {
+            deletedListRedirectRef.current = id
+            replaceParams((params) => {
+              params.set('view', 'inbox')
+              params.delete('list')
+              params.delete('task')
+            })
+          }
+        },
+      }),
+    [mutateLists, replaceParams, selection],
+  )
+
+  const handleCreateFolder = useCallback(
+    (name: string) =>
+      mutateLists(
+        () =>
+          fetch('/api/tasks/list-folders', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name }),
+          }),
+        { errorMessage: (f) => (f.kind === 'general' ? folderMessage(f.code) : null) },
+      ),
+    [mutateLists],
+  )
+
+  const handleUpdateFolder = useCallback(
+    (id: number, name: string) =>
+      mutateLists(
+        () =>
+          fetch(`/api/tasks/list-folders/${id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name }),
+          }),
+        { errorMessage: (f) => (f.kind === 'general' ? folderMessage(f.code) : null) },
+      ),
+    [mutateLists],
+  )
+
+  const handleDeleteFolder = useCallback(
+    (id: number) =>
+      mutateLists(() => fetch(`/api/tasks/list-folders/${id}`, { method: 'DELETE' }), {
+        errorMessage: (f) => (f.kind === 'general' ? folderMessage(f.code) : null),
+      }),
+    [mutateLists],
   )
 
   const handleSaveNotificationSettings = useCallback(
@@ -1157,7 +1374,21 @@ export default function ThreeColumnLayout() {
       {!effective.leftCollapsed && (
         <>
           <section className={`${styles.column} ${styles.categories}`}>
-            <CategoryColumn view={view} onSelect={handleSelectView} today={today} />
+            <CategoryColumn
+              selection={selection}
+              onSelect={handleSelectSelection}
+              lists={lists}
+              counts={sidebarCountMap}
+              tasks={tasks}
+              activeRuleIds={activeRuleIds}
+              today={today}
+              onCreateList={handleCreateList}
+              onUpdateList={handleUpdateList}
+              onDeleteList={handleDeleteList}
+              onCreateFolder={handleCreateFolder}
+              onUpdateFolder={handleUpdateFolder}
+              onDeleteFolder={handleDeleteFolder}
+            />
           </section>
           <div className={styles.handleAnchor}>
             <ResizeHandle
@@ -1232,20 +1463,31 @@ export default function ThreeColumnLayout() {
         ) : (
           <TaskList
             sections={sections}
-            // 走到這裡 view 一定是任務的清單,settings 不會是 null;型別上補一個預設
+            // 走到這裡 selection 一定是任務的清單,settings 不會是 null;型別上補一個預設
             settings={settings ?? settingsFor([], 'open')}
             onChangeSettings={handleChangeSettings}
             overdueCounts={overdueCounts}
             allTasks={tasks}
+            selectionKey={selectionKey}
+            title={taskListTitle}
             view={view}
+            defaults={newTaskDefaultValues}
+            archived={isArchivedList}
+            onUnarchive={
+              selectedList !== undefined
+                ? () => void handleUpdateList(selectedList.id, { archived: false })
+                : undefined
+            }
+            lists={lists}
             today={today}
-            loading={loading || viewSettingsLoading}
+            loading={loading || viewSettingsLoading || listsLoading}
             error={error}
             selectedId={selectedId}
             onSelect={handleSelect}
             onCreate={handleCreate}
             onCreateMany={handleCreateMany}
             onToggle={handleToggle}
+            onMoveTask={handleMoveTask}
             habitBlock={habitBlock}
             leftToggle={leftToggle}
             rightToggle={drawerOpen ? undefined : rightToggle}
@@ -1309,6 +1551,8 @@ export default function ThreeColumnLayout() {
               key={selectedTask?.id ?? 'empty'}
               task={selectedTask}
               today={today}
+              lists={lists}
+              readOnly={isArchivedList}
               onUpdate={handleUpdate}
               onDelete={handleDelete}
               onSaveDate={handleSaveDate}

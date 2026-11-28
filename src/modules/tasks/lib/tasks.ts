@@ -25,6 +25,7 @@ export type NewTask = {
   title: string
   dueDate: string | null
   priority: number
+  listId?: number | null
 }
 
 export type PriorityLevel = { label: string; tone: 'low' | 'medium' | 'high' }

@@ -12,7 +12,7 @@
 | 任務清單 | 頂端是新增列,下方是任務列;點任務列選取它 |
 | 編輯欄 | 顯示被選取的任務,各欄位可編輯 |
 
-本輪的智慧檢視只有查詢條件,沒有自訂清單表:今天、未來 7 天、全部未完成、已完成。另外有「習慣」(`view=habits`,中欄換成習慣清單、右欄換成習慣的編輯面板,見 `docs/tasks/ui/habits.md`)與左欄底部的「提醒」(`view=reminders`,中欄與右欄整組換成提醒管理面板,見 `docs/tasks/ui/reminders.md`)、「垃圾桶」(`view=trash`,排在左欄最底端)。
+本輪的智慧檢視包含收集箱(`view=inbox`)、今天、未來 7 天、全部未完成、已完成,並支援自訂清單(`view=list&list=<id>`)與清單資料夾(見 `docs/tasks/ui/lists.md`)。另外有「習慣」(`view=habits`,中欄換成習慣清單、右欄換成習慣的編輯面板,見 `docs/tasks/ui/habits.md`)與左欄底部的「提醒」(`view=reminders`,中欄與右欄整組換成提醒管理面板,見 `docs/tasks/ui/reminders.md`)、「垃圾桶」(`view=trash`,排在左欄最底端)。
 
 **垃圾桶視圖(`view=trash`)**：中欄(`TrashList`)抓取 `GET /api/tasks/trash`,依刪除時間由新到舊列出,沒有新增列、沒有分組排序設定、沒有勾選框;標題列右側在非空時顯示「清空垃圾桶」(經 `ConfirmDialog` 確認)。右欄(`TrashDetail`)唯讀顯示欄位與 checklist(不顯示提醒編輯器),底部提供「還原」與「永久刪除」(經 `ConfirmDialog` 確認)。一般任務右欄(`TaskDetail`)的「刪除」改為軟刪除移進垃圾桶,不跳確認也不顯示復原提示。垃圾桶的寫入(還原、永久刪除、清空)走同一條佇列,成功後重抓 `GET /api/tasks/tasks` 與 `GET /api/tasks/trash` 並沿用焦點遞補規則。
 
@@ -22,7 +22,7 @@
 
 **置頂在右欄切換**(優先級下方的按鈕,`aria-pressed`),點選即存。任務只是換區塊、仍在視圖裡,右欄不重新掛載,焦點留在按鈕上。已完成的任務可以是置頂狀態,但不進置頂區塊。
 
-**選取狀態放在網址。** `?view=today&task=123`。`view` 是分類欄選的檢視,`task` 是被選取的任務 id;沒有 `task` 時編輯欄顯示空狀態。`useSearchParams` 在 `ThreeColumnLayout` 讀一次往下傳,用 `router.replace` 寫。不要用元件內的 state 存這兩個值。
+**選取狀態放在網址。** `?view=today&task=123` 或 `?view=list&list=12&task=123`。`view` 與 `list` 決定分類欄選的檢視或自訂清單,`task` 是被選取的任務 id;沒有 `task` 時編輯欄顯示空狀態。`useSearchParams` 在 `ThreeColumnLayout` 讀一次往下傳,用 `router.replace` 寫。不要用元件內的 state 存這三個值。
 
 **「今天」在 `ThreeColumnLayout` 取一次往下傳。** `ThreeColumnLayout` 以 `useToday()` 取得今天的 `YYYY-MM-DD`(跨過本地午夜與分頁回到前景時重算),往下傳給 `CategoryColumn`、`DueDateDialog`、`MonthCalendar`,並在篩選、分組與習慣步進計數時共用同一個 `today`。
 

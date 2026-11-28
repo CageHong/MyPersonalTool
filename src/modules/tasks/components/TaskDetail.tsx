@@ -1,22 +1,27 @@
 import { useId, useRef, useState } from 'react'
 import DueDateDialog from './DueDateDialog'
 import DueDateTrigger from './DueDateTrigger'
+import { ListPickerDropdown } from './ListPickerMenu'
 import PriorityMenu from './PriorityMenu'
 import RecurrenceSummary, { useRecurrenceRule } from './RecurrenceSummary'
+import ReadOnlyChecklist from './ReadOnlyChecklist'
 import ReminderEditor from './ReminderEditor'
 import TaskChecklist from './TaskChecklist'
 import TaskNotesField from './TaskNotesField'
 import TaskTitleField from './TaskTitleField'
-import { formatListDay } from '@/modules/tasks/lib/date'
+import { formatListDate, formatListDay } from '@/modules/tasks/lib/date'
 import { fieldMessage, type ApiError, type FieldErrors } from '@/modules/tasks/lib/errors'
+import type { ListsResponse } from '@/modules/tasks/lib/lists'
 import type { RecurrenceRequest } from '@/modules/tasks/lib/recurrenceDraft'
-import type { Task, TaskPatch } from '@/modules/tasks/lib/tasks'
+import { priorityLevel, type Task, type TaskPatch } from '@/modules/tasks/lib/tasks'
 import styles from './TaskDetail.module.css'
 
 // 四個欄位都可編輯;各自儲存,各自送一次 PATCH。checklist 自己打自己的 API
 type Props = {
   task: Task | undefined
   today: string
+  lists: ListsResponse
+  readOnly?: boolean
   onUpdate: (id: number, patch: TaskPatch) => Promise<ApiError | null>
   onDelete: (id: number) => Promise<ApiError | null>
   // 日期選單按確定:截止日與重複規則一起存(先日期、再規則);undefined = 那一項沒有改
@@ -31,7 +36,7 @@ type Props = {
   onChecklistError: (message: string | null) => void
   onUpdateRule?: (
     ruleId: number,
-    patch: { excludeFromSummary: boolean },
+    patch: { excludeFromSummary?: boolean; listId?: number | null },
   ) => Promise<ApiError | null>
   onReminderChanged?: () => void
 }
@@ -39,6 +44,8 @@ type Props = {
 export default function TaskDetail({
   task,
   today,
+  lists,
+  readOnly = false,
   onUpdate,
   onDelete,
   onSaveDate,
@@ -66,6 +73,7 @@ export default function TaskDetail({
   // 同一件事的 state 版本,給畫面用:寫入進行中時規則資料還是舊的(重抓還沒發生、版本還沒變),
   // 這段期間日期選單不能拿它組請求
   const [savingDate, setSavingDate] = useState(false)
+  const ruleListPendingRef = useRef(false)
   // 實例的規則:摘要與日期選單的初始草稿共用。一般任務是 null
   const ruleSnapshot = useRecurrenceRule(task?.recurrenceRuleId ?? null, tasksVersion, onChecklistError)
   // 摘要:重抓中照舊顯示上一份結果,避免每次寫入都閃一下「載入中」
@@ -77,6 +85,70 @@ export default function TaskDetail({
 
   if (task === undefined) {
     return <p className={styles.empty}>未選取任務</p>
+  }
+
+  const listName =
+    task.listId === null
+      ? '收集箱'
+      : (lists.lists.find((l) => l.id === task.listId)?.name ??
+        lists.archived.find((l) => l.id === task.listId)?.name ??
+        '收集箱')
+
+  // 已歸檔清單的右欄唯讀呈現(decisions §6i)
+  if (readOnly) {
+    const level = priorityLevel(task.priority)
+    return (
+      <article className={styles.detail} data-task-id={task.id}>
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>標題</span>
+          <p className={styles.readonlyValue}>{task.title}</p>
+        </div>
+
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>描述</span>
+          <p className={task.notes ? styles.readonlyNotes : styles.readonlyMuted}>
+            {task.notes || '沒有描述'}
+          </p>
+        </div>
+
+        <div className={styles.field}>
+          <span className={styles.fieldLabel} id={`${errorIdPrefix}-readonly-checklist-label`}>
+            檢查項目
+          </span>
+          <ReadOnlyChecklist
+            taskId={task.id}
+            labelId={`${errorIdPrefix}-readonly-checklist-label`}
+            onError={onChecklistError}
+          />
+        </div>
+
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>清單</span>
+          <p className={styles.readonlyValue}>{listName}</p>
+        </div>
+
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>截止日</span>
+          <p className={task.dueDate !== null ? styles.readonlyValue : styles.readonlyMuted}>
+            {task.dueDate !== null ? formatListDate(task.dueDate, today) : '無'}
+          </p>
+        </div>
+
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>優先級</span>
+          <p className={level !== undefined ? styles.readonlyValue : styles.readonlyMuted}>
+            {level?.label ?? '無'}
+          </p>
+        </div>
+
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>置頂</span>
+          <p className={task.pinned ? styles.readonlyValue : styles.readonlyMuted}>
+            {task.pinned ? '已置頂' : '未置頂'}
+          </p>
+        </div>
+      </article>
+    )
   }
 
   // 早退之後 task 一定存在;閉包裡用這個區域常數,型別才不會退回 undefined
@@ -237,6 +309,38 @@ export default function TaskDetail({
         />
         {fieldError('priority')}
       </div>
+
+      {/* 已完成的重複實例不提供「移到清單」(主線確認) */}
+      {!(task.recurrenceRuleId !== null && task.completedAt !== null) && (
+        <div className={`${styles.field} ${styles.menuField}`}>
+          <span className={styles.fieldLabel}>清單</span>
+          {task.recurrenceRuleId !== null ? (
+            <>
+              <ListPickerDropdown
+                value={task.listId}
+                lists={lists}
+                onSelect={(listId) => {
+                  if (ruleListPendingRef.current || !onUpdateRule || task.recurrenceRuleId === null) {
+                    return
+                  }
+                  ruleListPendingRef.current = true
+                  void onUpdateRule(task.recurrenceRuleId, { listId }).finally(() => {
+                    ruleListPendingRef.current = false
+                  })
+                }}
+              />
+              <p className={styles.readonlyMuted}>會套用到這個重複任務的所有未完成實例</p>
+            </>
+          ) : (
+            <ListPickerDropdown
+              value={task.listId}
+              lists={lists}
+              onSelect={(listId) => void saveField('listId', { listId })}
+            />
+          )}
+          {fieldError('listId')}
+        </div>
+      )}
 
       {/* 點選即存(同優先級)。置頂是全域的:在任何清單都固定在最上方的「置頂」區塊。
           任務還在視圖裡、只是換區塊,右欄不重新掛載,焦點留在這顆按鈕上 */}

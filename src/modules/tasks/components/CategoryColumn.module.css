@@ -12,11 +12,22 @@
   gap: var(--space-1);
 }
 
-.bottomView {
-  margin-top: auto;
+.group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.separator {
+  height: 1px;
+  margin: var(--space-1) 0;
+  background: var(--color-section-line);
 }
 
 .view {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
   padding: var(--space-2);
   border: 1px solid transparent;
   border-radius: var(--radius);
@@ -25,27 +36,203 @@
   font: inherit;
   font-size: var(--text-sm);
   text-align: left;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   cursor: pointer;
 }
 
-/* 和任務列同一套:hover 只換底色,選取中的不吃 hover */
 .view:not(.current):hover {
   background: var(--color-nav-hover-bg);
 }
 
-/* 選取 = 底色 + 左側色條 + 字重。和任務列一致用色條不用外框;
-   .view 的透明 border 保留,選取時尺寸不變。檢視名稱短,加粗不影響排版 */
 .current {
   box-shadow: inset var(--space-1) 0 0 var(--color-nav-selected-border);
   background: var(--color-nav-selected-bg);
   font-weight: var(--weight-semibold);
 }
 
-.today {
+.rowLabel {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.count {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  font-weight: normal;
+}
+
+.listsSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.sectionHeader {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-1) var(--space-2);
+}
+
+.sectionTitle {
+  color: var(--color-field-label);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+}
+
+.addButton {
+  padding: 0 var(--space-1);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.addButton:hover {
+  background: var(--color-nav-hover-bg);
+  color: var(--color-text);
+}
+
+.addMenu {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 15;
+  display: flex;
+  flex-direction: column;
+  min-width: 8rem;
+  padding: var(--space-1);
+  border: 1px solid var(--color-menu-border);
+  border-radius: var(--radius);
+  background: var(--color-menu-bg);
+}
+
+.addOption {
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.addOption:hover {
+  background: var(--color-nav-hover-bg);
+}
+
+.folderGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.itemRow {
+  display: flex;
+  align-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+}
+
+.itemRow:not(.current):hover {
+  background: var(--color-nav-hover-bg);
+}
+
+.indented {
+  padding-left: var(--space-3);
+}
+
+.rowButton {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-2);
+  border: 0;
+  background: transparent;
+  color: var(--color-nav-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.chevron {
+  flex-shrink: 0;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+.moreButton {
+  flex-shrink: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  cursor: pointer;
+  opacity: 0;
+}
+
+.itemRow:hover .moreButton,
+.itemRow:focus-within .moreButton,
+.itemRow.current .moreButton {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .moreButton {
+    opacity: 1;
+  }
+}
+
+.bottomGroup {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
   margin-top: auto;
+  padding-top: var(--space-2);
+}
+
+.archivedSection {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.archivedToggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  text-align: left;
+  cursor: pointer;
+}
+
+.archivedToggle:hover {
+  background: var(--color-nav-hover-bg);
+}
+
+.today {
   padding-top: var(--space-3);
   color: var(--color-text-subtle);
   font-size: var(--text-xs);

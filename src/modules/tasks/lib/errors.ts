@@ -103,6 +103,16 @@ export function trashMessage(code: GeneralCode): string {
   return code === 'NOT_FOUND' ? '找不到這個任務,可能已被還原或永久刪除' : generalMessage(code)
 }
 
+// 自訂清單寫入的泛用錯誤。404 代表清單可能已被刪除
+export function listMessage(code: GeneralCode): string {
+  return code === 'NOT_FOUND' ? '找不到這個清單,可能已經被刪除了' : generalMessage(code)
+}
+
+// 清單資料夾寫入的泛用錯誤。404 代表資料夾可能已被刪除
+export function folderMessage(code: GeneralCode): string {
+  return code === 'NOT_FOUND' ? '找不到這個資料夾,可能已經被刪除了' : generalMessage(code)
+}
+
 // 習慣計數失敗:畫面已經從樂觀值還原成伺服器上的次數,訊息要講明,不能靜靜還原。
 // 400 多半是習慣剛被停止(停止中不能記錄)或畫面不是最新的
 export function habitCountMessage(code: GeneralCode): string {

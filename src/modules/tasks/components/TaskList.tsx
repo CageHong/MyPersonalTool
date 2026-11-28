@@ -1,16 +1,18 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react'
+import { TaskContextMenu } from './ListPickerMenu'
 import NewTaskForm from './NewTaskForm'
 import TaskItem from './TaskItem'
 import TaskListSkeleton from './TaskListSkeleton'
 import ViewSettingsMenu from './ViewSettingsMenu'
 import styles from './TaskList.module.css'
 import type { ApiError } from '@/modules/tasks/lib/errors'
+import type { ListsResponse } from '@/modules/tasks/lib/lists'
 import type { Section, ViewSettings } from '@/modules/tasks/lib/listView'
 import type { NewTask, Task } from '@/modules/tasks/lib/tasks'
-import { VIEWS, type ViewId } from '@/modules/tasks/lib/views'
+import type { ViewId } from '@/modules/tasks/lib/views'
 
 // 空清單的三種情況,語氣不同:沒東西可看 vs 這個檢視沒東西 vs 還沒完成過任何事
-function emptyMessage(totalCount: number, view: ViewId): string {
+function emptyMessage(totalCount: number, view: ViewId | null): string {
   if (totalCount === 0) {
     return '還沒有任務,從上方新增一筆'
   }
@@ -82,7 +84,13 @@ type Props = {
   // 篩選前的全部任務:空狀態要分辨「一筆都沒有」和「這個檢視是空的」;
   // 退場列用它找最新狀態(剛勾完成的列以已勾選的樣子退場)
   allTasks: Task[]
-  view: ViewId
+  selectionKey: string
+  title: string
+  view: ViewId | null
+  defaults: { dueDate: string | null; listId: number | null }
+  archived?: boolean
+  onUnarchive?: () => void
+  lists: ListsResponse
   today: string
   loading: boolean
   error: string | null
@@ -91,6 +99,7 @@ type Props = {
   onCreate: (input: NewTask) => Promise<ApiError | null>
   onCreateMany: (inputs: NewTask[]) => Promise<ApiError | null>
   onToggle: (task: Task) => Promise<ApiError | null>
+  onMoveTask: (task: Task, listId: number | null) => Promise<ApiError | null>
   // 今天與全部未完成時,ThreeColumnLayout 傳進來的習慣小區塊;畫在新增列與錯誤之後、任務清單之前
   habitBlock?: ReactNode
   leftToggle?: ReactNode
@@ -103,7 +112,13 @@ export default function TaskList({
   onChangeSettings,
   overdueCounts,
   allTasks,
+  selectionKey,
+  title,
   view,
+  defaults,
+  archived = false,
+  onUnarchive,
+  lists,
   today,
   loading,
   error,
@@ -112,26 +127,32 @@ export default function TaskList({
   onCreate,
   onCreateMany,
   onToggle,
+  onMoveTask,
   habitBlock,
   leftToggle,
   rightToggle,
 }: Props) {
   const tasks = sections.flatMap((section) => section.tasks)
+  const [contextMenu, setContextMenu] = useState<{
+    task: Task
+    position: { top: number; left: number }
+  } | null>(null)
   // 上一次畫出來的列,用來算出這次誰離開、誰進來。「prop 變了就調整 state」的寫法:
   // 在渲染中比對並 setState,退場列和新清單在同一次提交裡出現,
   // ThreeColumnLayout 在 flushSync 之後立刻移焦點時,DOM 已經是最終的樣子
-  const [previous, setPrevious] = useState({ tasks, view, key: signature(tasks) })
+  const [previous, setPrevious] = useState({ tasks, selectionKey, key: signature(tasks) })
   const [exiting, setExiting] = useState<Exiting[]>([])
   const [enteringIds, setEnteringIds] = useState<ReadonlySet<number>>(new Set())
   // 各區塊各有一個 <ul>,退場列散在其中;從包住全部區塊的這一層找
   const listRef = useRef<HTMLDivElement>(null)
 
   const key = signature(tasks)
-  if (key !== previous.key || view !== previous.view) {
+  if (key !== previous.key || selectionKey !== previous.selectionKey) {
     const currentIds = new Set(tasks.map((task) => task.id))
     const previousIds = new Set(previous.tasks.map((task) => task.id))
     // 換檢視、首次載入、減少動態時直接切換。前一輪還沒播完的退場列直接被新畫面取代
-    const animate = view === previous.view && previous.tasks.length > 0 && !prefersReducedMotion()
+    const animate =
+      selectionKey === previous.selectionKey && previous.tasks.length > 0 && !prefersReducedMotion()
     setExiting(
       animate
         ? previous.tasks.flatMap((task, index) => (currentIds.has(task.id) ? [] : [{ task, index }]))
@@ -140,7 +161,7 @@ export default function TaskList({
     setEnteringIds(
       animate ? new Set(tasks.filter((task) => !previousIds.has(task.id)).map((task) => task.id)) : new Set(),
     )
-    setPrevious({ tasks, view, key })
+    setPrevious({ tasks, selectionKey, key })
   }
 
   // 收起高度要從實際高度開始:先把目前高度寫成行內樣式,強制排版,再改成 0,transition 才接得上
@@ -163,15 +184,39 @@ export default function TaskList({
 
   const latestById = new Map(allTasks.map((task) => [task.id, task]))
   const blocks = toBlocks(withExiting(tasks, exiting), sections)
-  const viewLabel = VIEWS.find((item) => item.id === view)?.label ?? ''
+
+  function handleItemContextMenu(task: Task, event: MouseEvent<HTMLLIElement>) {
+    if (archived) {
+      return
+    }
+    // 已完成的重複實例不提供「移到清單」
+    if (task.recurrenceRuleId !== null && task.completedAt !== null) {
+      return
+    }
+    event.preventDefault()
+    setContextMenu({ task, position: { top: event.clientY, left: event.clientX } })
+  }
 
   return (
     <div className={styles.container}>
+      <TaskContextMenu
+        open={contextMenu !== null}
+        position={contextMenu?.position ?? null}
+        currentListId={contextMenu?.task.listId ?? null}
+        lists={lists}
+        onClose={() => setContextMenu(null)}
+        onSelect={(listId) => {
+          if (contextMenu !== null) {
+            void onMoveTask(contextMenu.task, listId)
+          }
+        }}
+      />
+
       {/* 標題列:左端是左欄切換鈕與清單名稱,右端是分組排序與右欄切換鈕 */}
       <header className={styles.toolbar}>
         <div className={styles.toolbarLeft}>
           {leftToggle}
-          <h2 className={styles.viewTitle}>{viewLabel}</h2>
+          <h2 className={styles.viewTitle}>{title}</h2>
         </div>
         <div className={styles.toolbarRight}>
           <ViewSettingsMenu settings={settings} onChange={onChangeSettings} />
@@ -179,7 +224,24 @@ export default function TaskList({
         </div>
       </header>
 
-      <NewTaskForm today={today} onCreate={onCreate} onCreateMany={onCreateMany} />
+      {archived ? (
+        <div className={styles.archivedBanner}>
+          <span className={styles.archivedText}>已歸檔</span>
+          {onUnarchive && (
+            <button type="button" className={styles.unarchiveButton} onClick={onUnarchive}>
+              取消歸檔
+            </button>
+          )}
+        </div>
+      ) : (
+        <NewTaskForm
+          key={selectionKey}
+          today={today}
+          defaults={defaults}
+          onCreate={onCreate}
+          onCreateMany={onCreateMany}
+        />
+      )}
 
       {error !== null && (
         <p className={styles.error} role="alert">
@@ -232,8 +294,10 @@ export default function TaskList({
                       task={task}
                       overdueCount={overdueCounts.get(task.id) ?? 0}
                       selected={task.id === selectedId}
+                      readOnly={archived}
                       onSelect={onSelect}
                       onToggle={onToggle}
+                      onContextMenu={handleItemContextMenu}
                       motion={enteringIds.has(task.id) ? 'entering' : undefined}
                     />
                   ),
