@@ -161,3 +161,22 @@
   - `SortableFolderGroup` 的 `ref={setNodeRef}` 與 `CSS.Translate.toString(transform)` 掛在整塊 `.folderGroup` 外層容器上,因此拖曳資料夾時標題與裡面的清單會整塊一起移動。
 - **驗證**:
   - 已在最後一次修改後執行 `npx next typegen && npx tsc --noEmit && npm run lint && npm test`,全部通過(`785` 項測試全過)。
+
+## 使用者實測後追加(三):左欄拖曳重做(2026-11-28)
+
+功能正常,但拖曳體驗很差:不知道會落在哪、拖動時一直跳、很難放;例如把「工作」從「生活」拖出來放到最前面完全做不到。主線查到的原因:
+
+1. 最上層與每個資料夾各是一個獨立的 `SortableContext`;清單拖出資料夾時,最上層的列不讓位,看不出落點,也放不到最前面。
+2. 拖曳一開始才渲染 `FolderEndDropZone`、`TopLevelEndDropZone`,整欄高度改變,所以會跳。收合資料夾 500ms 自動展開也會把下面的列往下推。
+
+規則已改(`docs/tasks/decisions.md` §6i「拖曳」表標「重做」的四列,已合併進這個分支)。做法照 dnd-kit 官方的 sortable tree 範例(Tree 範例的 `getProjection` 思路):
+
+- **整個左欄的資料夾標題與清單是同一個 `SortableContext`、同一條扁平清單**(`lib/sidebarDrop.ts` 新增 `flattenSidebar`)。拖曳開始時不新增任何放置區;刪掉 `FolderEndDropZone`、`TopLevelEndDropZone` 與 500ms 自動展開計時器。
+- **落點推算**:`lib/sidebarDrop.ts` 新增 `projectSidebarDrop(flat, activeKey, overKey, offsetX, indentWidth)`,回傳 `{ depth, target }`;`target` 直接交給既有的 `planSidebarDrop`。`offsetX` 是拖曳的水平位移(`onDragMove` 的 `delta.x`),`indentWidth` 是資料夾內清單的縮排寬度(跟 CSS 一致,寫成一個常數)。規格就是 `lib/sidebarDrop.test.ts` 新增的 `flattenSidebar`、`projectSidebarDrop` 兩組測試。
+- **畫面回饋**:被拖的列依 `depth` 即時縮排;`depth` 為 1 時,它將進入的資料夾區塊加深並顯示「放到「<名稱>」」。其他列照 `verticalListSortingStrategy` 讓位。
+- **拖資料夾**:拖曳開始時把它當成收合(扁平清單裡不含它的清單),放下或取消後恢復原本的展開狀態(不寫 localStorage)。
+- **收合的資料夾**:拖曳時不自動展開;放在它下面並往右 = 放進去、排最後(測試有這個情況)。
+- 任務拖到左欄的部分不變。
+- 資料夾的淺底色區塊照舊:扁平清單渲染時,資料夾標題與它的清單仍要畫成同一塊底色(例如每列依自己屬於哪個資料夾、是不是那個資料夾的第一列／最後一列,套上對應的圓角與底色),不要為了區塊把它們再包回巢狀容器。
+
+可以改的檔案同上。完成條件:`typegen`、`tsc`、`lint`、`test` 全過(新測試現在因為 `flattenSidebar`、`projectSidebarDrop` 不存在而失敗,是預期的;測試就是規格)。補「追加回報(三)」,說明拖曳期間 `depth` 怎麼取得與更新、資料夾底色區塊在扁平清單裡怎麼畫、拖資料夾時怎麼暫時收合;commit 後停下。瀏覽器實測由使用者做。

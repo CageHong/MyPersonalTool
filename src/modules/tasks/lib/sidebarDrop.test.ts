@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { sidebarTree, type ListFolder, type ListsResponse, type TaskList } from './lists'
-import { planSidebarDrop, planTaskDrop } from './sidebarDrop'
+import { flattenSidebar, planSidebarDrop, planTaskDrop, projectSidebarDrop } from './sidebarDrop'
 import type { Task } from './tasks'
 
 // 規格:docs/tasks/decisions.md §6i 的「拖曳」表
@@ -162,5 +162,130 @@ describe('planTaskDrop', () => {
   test('a completed normal task can still be moved', () => {
     const t = makeTask({ completedAt: 1 })
     assert.deepEqual(planTaskDrop(t, { listId: 2 }, RESPONSE), { kind: 'task', taskId: t.id, listId: 2 })
+  })
+})
+
+// ---- 重做:整個左欄是一條清單(decisions §6i「拖曳」表「重做」那幾列)----
+// flattenSidebar 把樹攤平成一條清單;projectSidebarDrop 由「被拖的項、目前游標下的項、左右位移」
+// 算出放下後的縮排(depth)與 planSidebarDrop 要的 target。key:'list:<id>'、'folder:<id>'
+
+const INDENT = 20
+
+function keys(flat: ReturnType<typeof flattenSidebar>): string[] {
+  return flat.map((item) => `${item.key}@${item.depth}`)
+}
+
+describe('flattenSidebar', () => {
+  test('folders are followed by their lists at depth 1', () => {
+    assert.deepEqual(keys(flattenSidebar(TREE, new Set())), [
+      'list:1@0',
+      'folder:10@0',
+      'list:3@1',
+      'list:4@1',
+      'list:2@0',
+    ])
+  })
+
+  test('a collapsed folder is one row and remembers how many lists it holds', () => {
+    const flat = flattenSidebar(TREE, new Set([10]))
+    assert.deepEqual(keys(flat), ['list:1@0', 'folder:10@0', 'list:2@0'])
+    const folderRow = flat.find((item) => item.key === 'folder:10')
+    assert.equal(folderRow?.collapsed, true)
+    assert.equal(folderRow?.childCount, 2)
+  })
+})
+
+describe('projectSidebarDrop', () => {
+  const expanded = flattenSidebar(TREE, new Set())
+  const collapsed = flattenSidebar(TREE, new Set([10]))
+
+  test('a list dragged out of a folder to the very top (the case that could not be done)', () => {
+    assert.deepEqual(projectSidebarDrop(expanded, 'list:3', 'list:1', 0, INDENT), {
+      depth: 0,
+      target: { folderId: null, index: 0 },
+    })
+  })
+
+  test('the last list of a folder, moved left in place, leaves the folder right after it', () => {
+    assert.deepEqual(projectSidebarDrop(expanded, 'list:4', 'list:4', -INDENT, INDENT), {
+      depth: 0,
+      target: { folderId: null, index: 2 },
+    })
+  })
+
+  test('between a folder title and its lists is always inside, whatever the offset', () => {
+    assert.deepEqual(projectSidebarDrop(expanded, 'list:2', 'list:3', -INDENT, INDENT), {
+      depth: 1,
+      target: { folderId: 10, index: 0 },
+    })
+  })
+
+  test('a list in the middle of a folder cannot be outdented', () => {
+    assert.deepEqual(projectSidebarDrop(expanded, 'list:3', 'list:3', -INDENT, INDENT), {
+      depth: 1,
+      target: { folderId: 10, index: 0 },
+    })
+  })
+
+  test('below the last list of a folder: right = inside at the end, left or none = outside', () => {
+    assert.deepEqual(projectSidebarDrop(expanded, 'list:1', 'list:4', INDENT, INDENT), {
+      depth: 1,
+      target: { folderId: 10, index: 2 },
+    })
+    assert.deepEqual(projectSidebarDrop(expanded, 'list:1', 'list:4', 0, INDENT), {
+      depth: 0,
+      target: { folderId: null, index: 1 },
+    })
+  })
+
+  test('below a collapsed folder: right = into it, last; otherwise outside', () => {
+    assert.deepEqual(projectSidebarDrop(collapsed, 'list:1', 'folder:10', INDENT, INDENT), {
+      depth: 1,
+      target: { folderId: 10, index: 2 },
+    })
+    assert.deepEqual(projectSidebarDrop(collapsed, 'list:1', 'folder:10', 0, INDENT), {
+      depth: 0,
+      target: { folderId: null, index: 1 },
+    })
+  })
+
+  test('a top-level list cannot be indented without a folder above it', () => {
+    assert.deepEqual(projectSidebarDrop(expanded, 'list:2', 'list:1', INDENT, INDENT), {
+      depth: 0,
+      target: { folderId: null, index: 0 },
+    })
+  })
+
+  test('folders always stay at depth 0; the dragged folder is passed in collapsed', () => {
+    assert.deepEqual(projectSidebarDrop(collapsed, 'folder:10', 'list:1', INDENT, INDENT), {
+      depth: 0,
+      target: { folderId: null, index: 0 },
+    })
+  })
+
+  test('a large offset counts as one level; unknown keys give null', () => {
+    assert.deepEqual(projectSidebarDrop(expanded, 'list:1', 'list:4', 5 * INDENT, INDENT), {
+      depth: 1,
+      target: { folderId: 10, index: 2 },
+    })
+    assert.equal(projectSidebarDrop(expanded, 'list:99', 'list:1', 0, INDENT), null)
+    assert.equal(projectSidebarDrop(expanded, 'list:1', 'list:99', 0, INDENT), null)
+  })
+
+  test('the projected target feeds planSidebarDrop', () => {
+    const projected = projectSidebarDrop(expanded, 'list:3', 'list:1', 0, INDENT)
+    assert.ok(projected)
+    assert.deepEqual(planSidebarDrop(TREE, { type: 'list', id: 3 }, projected.target), {
+      folderChange: { listId: 3, folderId: null },
+      order: {
+        folderId: null,
+        items: [
+          { type: 'list', id: 3 },
+          { type: 'list', id: 1 },
+          { type: 'folder', id: 10 },
+          { type: 'list', id: 2 },
+        ],
+      },
+    })
   })
 })
