@@ -55,6 +55,70 @@
 
 ## 實作計畫(Gemini 先填,等主線確認)
 
+### 對「計畫裡要提出的」四題的回答
+
+1. **元件怎麼拆**:
+   - **選擇**:專案清單與詳情另做獨立元件 `ProjectTodoList`、`ProjectTodoList.module.css` 與 `ProjectTodoDetail`、`ProjectTodoDetail.module.css`(比照 `TrashList` / `TrashDetail` 與 `HabitList` / `HabitDetail`),在 `ThreeColumnLayout` 依 `selection.kind === 'project'` 切換。
+   - **取捨**:`TaskList` 深度綁定 `Task[]`、`Section[]`、`ViewSettings`、`NewTaskForm`、`TaskContextMenu` 與數字 `id` 的退場動畫(`useLayoutEffect`);`TaskDetail` 深度綁定 `Task` 可編輯欄位、checklist、重複規則、提醒、置頂與刪除。雖然「已歸檔清單」用 `TaskList` / `TaskDetail` 的 `archived` / `readOnly` 分支,但已歸檔任務本質仍是 `Task` 型別。專案任務沒有數字 `id`、有巢狀一層子任務、頂端需列 issues、`missing` 時有專屬的「找不到檔案 + 路徑 + 移除」畫面、標題旁有「同步」按鈕且沒有分組/排序選單,硬塞進 `TaskList` / `TaskDetail` 會讓兩個元件充斥型別轉換與條件分支。另做獨立元件能維持職責單純。
+   - **「今天 / 未來 7 天」的「專案」組**:在 `TaskList` 擴充可選 prop `projectSection?: ReactNode`(比照現有的 `habitBlock?: ReactNode`),於所有一般任務區塊(含退場列)之後渲染,不受 `arrangeTasks` 的分組與排序設定影響。由 `ThreeColumnLayout` 在 `view === 'today' || view === 'next7'` 且 `configured === true` 且篩選後有項目時組出唯讀的 `ProjectDueSection` 傳入。
+
+2. **右欄選取的網址參數與同步後行號改變的處理**:
+   - **網址參數**:使用 `?view=project&project=<id>&line=<line>`。`line` 為 1-based 正整數(同一份 `待辦.md` 內每個任務與子任務各自佔一行,`(projectId, line)` 可唯一識別)。點「今天 / 未來 7 天」裡的專案項目時,導向 `?view=project&project=<projectId>&line=<line>`,直接切到該專案清單並打開右欄詳情。
+   - **同步後行號改變的處理**:不以標題猜測比對(符合 `decisions.md` §6l「每次掃描整份重建,不配 ID」)。比照 `ThreeColumnLayout` 現有的 `selectedTask` 網址清理 `useEffect`:等 `projectDetailLoading === false` 且已載入對應 `projectId` 的資料後,從 `groups` 的所有任務與子任務尋找 `line === selectedLine`;若找不到(例如同步後行號位移、項目被刪、或變成 `missing`),以 `replaceParams((p) => p.delete('line'))` 清掉 `line`,右欄回到「未選取項目」空狀態。`ProjectTodoDetail` 以 `key={selectedItem ? `${project.id}:${selectedItem.line}` : 'empty'}` 掛載。
+
+3. **左欄與今天 / 未來 7 天何時抓專案資料,與「寫入後重抓」的互動**:
+   - **左欄(`GET /api/tasks/project-todos`)**:頁面初次載入時抓一次(與 `refetch` / `refetchLists` / `refetchHabits` 平行)。之後只在兩個時機重抓:(1) 在專案清單按「同步」按鈕時(與 `GET /api/tasks/project-todos/:id` 一起重抓,同步更新左欄 `openCount` / `issueCount` / `missing`);(2) 移除 `missing` 手動來源(`DELETE /api/tasks/project-todos/:id`)成功後重抓。
+   - **中欄專案清單(`GET /api/tasks/project-todos/:id`)**:切進 `selection.kind === 'project'` 或 `projectId` 改變時抓取(比照 `trash` 使用 `useEffect` + `AbortController` 避免快速切換競態),以及按「同步」按鈕時重抓。
+   - **今天 / 未來 7 天(`GET /api/tasks/project-todos/dated`)**:僅在 `projectConfigured === true` 且目前位於 `view === 'today' || view === 'next7'` 時抓取(同樣使用 `AbortController`,切入視圖時拿到最新檔案狀態;`configured: false` 時不抓、不顯示)。
+   - **與現有「寫入後重抓」的互動**:一般任務、清單、習慣、提醒的 `mutate()` 不會改變外部 `待辦.md` 檔案,因此**不**重抓任何 `/api/tasks/project-todos*`。唯一寫入設定檔的 `DELETE /api/tasks/project-todos/:id` 透過獨立的 `enqueue` 執行(不重抓 `tasks` / `lists`),成功後重抓 `GET /api/tasks/project-todos` 並將網址切回預設視圖(`open`)。
+
+4. **第 7 點的錯誤訊息放哪**:
+   - **放在 `src/modules/tasks/lib/errors.ts`**。
+   - **理由**:符合 `.claude/rules/tasks.md`「錯誤代碼在 `src/modules/tasks/lib/errors.ts` 轉成中文,對應不到的代碼也要有中文 fallback」;現有所有資源(`checklistItemMessage`、`listMessage`、`trashMessage` 等)的錯誤文案都集中在此檔。在 `errors.ts` 新增 `projectTodoMessage(code: GeneralCode)` 與 `projectTodoIssueMessage(reason: ProjectTodoIssueReason | string)`(對應 12 種 `reason` 並附中文 fallback),可讓 `lib/projectTodos.ts` 保持純粹的型別與解析/篩選邏輯,不混入 UI 文案。
+
+---
+
+### 要改的檔案與實作步驟
+
+1. **型別與後端列表計數擴充**:
+   - `src/modules/tasks/lib/projectTodos.ts`:新增 `ProjectTodoSummary = ProjectTodoSource & { openCount: number; issueCount: number }`、`ProjectTodoDetailResponse`、`ProjectTodosListResponse`、`ProjectTodoDatedResponse` 等共用型別,以及從 `groups` 依行號查找任務/子任務的純函式 `findProjectTodoByLine`。(不改 `parseProjectTodos` 与 `filterProjectTodosByScope`)
+   - `src/modules/tasks/server/projectTodos.ts`:擴充 `listProjectTodoSources()` 回傳 `projects: ProjectTodoSummary[]`,對非 `missing` 的檔案呼叫 `readFileSync` + `parseProjectTodos`,計算 `openCount`(最外層 `!task.done` 的數量,不含子任務)與 `issueCount`(`issues.length`);`missing` 時兩者皆為 `0`。不改動 `discoverProjectTodoSources` 的回傳型別與行為,確保既有測試不受影響。
+   - `src/modules/tasks/server/projectTodos.test.ts`:為 `listProjectTodoSources` **新增**測試(驗證 `openCount` 不含子任務、`issueCount` 含錯誤與警告、`missing` 時皆為 `0`、`configured: false` 時回空陣列)。
+
+2. **網址與 Selection 解析**:
+   - `src/modules/tasks/lib/lists.ts`:`Selection` 新增 `{ kind: 'project'; projectId: string }`。`parseSelection` 支援 `?view=project&project=<id>`(`project` 需符合 `/^[A-Za-z0-9_-]{12}$/`,無效或缺少時回 `{ kind: 'view', view: DEFAULT_VIEW }`)。新增 `resolveProjectSelection(selection, projects, configured)`(或整合於 `resolveSelection`):`configured === false` 或 `projectId` 不在 `projects` 裡時回 `{ kind: 'view', view: DEFAULT_VIEW }`。`selectionListKey` 在 `selection.kind === 'project'` 時回 `null`。`newTaskDefaults` 補上 `project` 分支(回 `{ dueDate: null, listId: null }`)。
+   - `src/modules/tasks/lib/lists.test.ts`:新增 `parseSelection` 與 `resolveSelection` 針對 `project` 模式的測試。
+
+3. **錯誤與 Issue 訊息轉中文**:
+   - `src/modules/tasks/lib/errors.ts`:新增 `projectTodoMessage(code: GeneralCode)`(404 提示找不到專案待辦)與 `projectTodoIssueMessage(reason: string)`(轉譯 12 種 `ProjectTodoIssueReason` 並提供中文 fallback)。
+
+4. **樣式語意變數**:
+   - `src/app/globals.css`:在狀態區新增語意變數 `--color-warning-text: var(--palette-amber);`(不新增色票),供警告級 issue 與左欄警告標記使用。
+
+5. **左欄「專案」區塊**:
+   - `src/modules/tasks/components/CategoryColumn.tsx`、`CategoryColumn.module.css`:接收 `projectTodosConfigured: boolean` 與 `projectTodos: ProjectTodoSummary[]`。當 `projectTodosConfigured` 為 `true` 時,在清單區分隔線與「習慣」之前(或依 `lists.md` 第 3 項之後、「習慣」之前)渲染獨立的「專案」區塊(有專案或即使空陣列?依決策 `configured: false` 才不出現,其餘顯示區塊標題與列表)。每列為一般 `<button>`,不可拖曳、無 `⋯` 與右鍵選單;顯示專案名稱、`openCount`(0 不顯示)、`issueCount > 0` 時的警告標記(`!`)、`missing` 時標「找不到檔案」。
+
+6. **中欄「專案清單」與右欄「唯讀詳情」**:
+   - 新增 `src/modules/tasks/components/ProjectTodoList.tsx` & `.module.css`:
+     - 頂端工具列:`leftToggle`、專案名稱、`rightToggle`,標題旁有「同步」按鈕(點擊重抓 `:id` 與列表)。
+     - 若 `project.missing`:顯示「找不到檔案」、檔案完整路徑(`project.path`);若 `project.origin === 'manual'`,顯示「移除」按鈕,經 `ConfirmDialog` 確認後送 `DELETE /api/tasks/project-todos/:id`,成功後重抓左欄並切回預設視圖(`open`)。
+     - 若有 `issues`:頂端列出「第 N 行:<中文原因>」,以 `--color-error-text` / `--color-warning-text` 區分 `error` 與 `warning`。
+     - 依 `groups` 分組顯示(區塊標題為 `group.name` 加任務數),組內照檔案順序;每個任務列唯讀(無新增列、勾選框僅顯示完成狀態與優先級框線且不可點),子任務縮排顯示於母任務下,`[x]` 留在原分組顯示已勾選。點任務或子任務列皆選取對應 `line` 寫入網址。
+   - 新增 `src/modules/tasks/components/ProjectTodoDetail.tsx` & `.module.css`:
+     - 未選取時顯示空狀態;選取時唯讀顯示:標題(含完成刪除線)、若為子任務則標示所屬母任務標題、截止日(借用 `formatListDate`)、優先級(借用 `priorityLevel`)、若為母任務且有子任務則列出唯讀子任務清單、檔案路徑與行號(`path:line`)。無編輯框、無刪除鈕。
+
+7. **「今天 / 未來 7 天」整合與 `ThreeColumnLayout` 串接**:
+   - `src/modules/tasks/components/TaskList.tsx`:新增 `projectSection?: ReactNode`,畫在所有 `blocks` 之後。
+   - `src/modules/tasks/components/ProjectDueSection.tsx` & `.module.css`:在 `view === 'today' || view === 'next7'` 且 `projectConfigured` 且 `filterProjectTodosByScope(datedProjectTodos, view, today)` 非空時渲染「專案」分組(標題「專案」+ 筆數),每列唯讀顯示勾選框外觀(不可點)、優先級色框、標題、若 `isSubtask` 旁小字標母任務標題、專案名與截止日;點擊導向 `?view=project&project=<projectId>&line=<line>`。左欄「今天 / 未來 7 天」計數(`sidebarCounts`)不改動,維持不含專案項目。
+   - `src/modules/tasks/components/ThreeColumnLayout.tsx`:整合 `projectTodos`、`projectDetail`、`datedProjectTodos` 三組 fetch 與狀態、網址 `line` 清理 `useEffect`、中欄/右欄切換分支(`selection.kind === 'project'`)、以及 `handleSyncProjectTodo` 與 `handleRemoveProjectTodo`。
+
+8. **文件更新**:
+   - 新增 `docs/tasks/ui/project-todos.md`:記錄專案待辦 UI 的左欄、中欄、右欄、issues 顯示、missing 移除流程、以及「今天 / 未來 7 天」專案分組行為。
+   - 更新 `docs/tasks/api.md`:在 `GET /api/tasks/project-todos` 說明補上 `openCount` 與 `issueCount`。
+
+### 驗證方式
+- 實作完成後依序執行:`npx next typegen`、`npx tsc --noEmit`、`npm run lint`、`npm test`,確認全數通過且既有測試未修改。
+
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
 - 沒做什麼、為什麼:
