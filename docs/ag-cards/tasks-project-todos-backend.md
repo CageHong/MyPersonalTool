@@ -122,6 +122,17 @@
 6. **驗證**
    - 依序執行 `npx next typegen`、`npx tsc --noEmit`、`npm run lint`、`npm test`，確認兩支主線測試未改動且全數通過。
 
+## 主線審查(計畫)
+
+計畫通過,照下列四點修改後實作;沒提到的部分照上面的計畫。
+
+1. **「今天 / 未來 7 天」改成前端篩選。** 不做 `due?scope=`;改成 `GET /api/tasks/project-todos/dated`,回傳所有專案中**未完成、有日期**的任務與子任務(`ProjectTodoDueItem` 照計畫的欄位,排序照計畫)。篩選寫成 `lib/projectTodos.ts` 的純函式 `filterProjectTodosByScope(items, scope: 'today' | 'next7', today: string)`,比較條件與 `lib/views.ts` 的 `filterByScope` 相同(`dueDate <= today`、`dueDate <= addDays(today, 6)`,含逾期);前端之後用 `useToday` 的日期呼叫。理由:現有視圖都在前端用 `useToday` 篩,伺服器另算一份會讓「條件與一般任務相同」靠兩份程式碼同步,跨午夜時也會跟一般任務不一致。你為這支函式補測試(`lib/projectTodos.filter.test.ts`,新檔),涵蓋逾期、今天、第 6 天、第 7 天的邊界
+2. **找不到專案:放寬平台基底,不傳 `0`。** `src/platform/errors.ts` 的 `NotFoundErrorBase.id` 改成 `number | string`(`http.ts` 不讀 `id`);`ProjectTodoNotFoundError` 直接傳專案 id。`tsc` 要確認 finance 沒受影響
+3. **移除:手動來源不論檔案在不在都可以移除**(照計畫);自動來源回 400 照計畫
+4. **網址 id 格式不對:route handler 直接用 `errorResponse` 回 `400` 與 `{ projectId: 'invalid' }`**,不改 `src/app/api/_lib/http.ts` 的 `INVALID_ID_MESSAGES`
+
+「可以改的檔案」因此追加:`src/platform/errors.ts`(只改上面第 2 點)、`src/modules/tasks/lib/projectTodos.filter.test.ts`(新)。
+
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
 - 沒做什麼、為什麼:
