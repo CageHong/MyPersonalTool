@@ -1,6 +1,6 @@
-/* 自繪勾選框;任務列與 checklist 共用。優先級的 tone 由呼叫端決定,checklist 不帶 tone */
+/* 自繪勾選框;任務列、checklist 與唯讀勾選記號共用。優先級的 tone 由呼叫端決定,checklist 不帶 tone */
 .checkbox {
-  /* 自繪但仍是原生 checkbox:空白鍵、Tab、焦點都照舊,焦點框走全域 :focus-visible */
+  /* 原生 checkbox 走全域 :focus-visible;唯讀標記為 span,不接受互動 */
   appearance: none;
   display: grid;
   place-content: center;
@@ -12,16 +12,21 @@
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-priority-none);
+}
+
+input.checkbox {
   cursor: pointer;
 }
 
-.checkbox:checked {
+.checkbox:checked,
+.checkbox.checked {
   border-color: var(--color-checkbox-checked-bg);
   background: var(--color-checkbox-checked-bg);
 }
 
 /* 勾號:只畫右、下兩邊再轉 45 度。用邊框不用圖片,顏色才吃得到變數 */
-.checkbox:checked::before {
+.checkbox:checked::before,
+.checkbox.checked::before {
   content: '';
   width: 30%;
   height: 60%;

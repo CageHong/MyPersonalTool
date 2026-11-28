@@ -170,3 +170,16 @@
 
 ## 回報(修正)
 
+- 改了哪些檔案:
+  - `src/modules/tasks/components/Checkbox.tsx`:新增唯讀勾選記號元件 `CheckboxMark({ checked, tone })`(render `<span aria-hidden="true">`,沿用 `Checkbox.module.css`)
+  - `src/modules/tasks/components/Checkbox.module.css`:將勾選樣式同時套用在 `.checkbox:checked` 與 `.checkbox.checked`,並將 `cursor: pointer` 限定在 `input.checkbox`
+  - `src/modules/tasks/components/ProjectTodoList.tsx`:移除內部的 `ReadOnlyCheckbox`,改用 `CheckboxMark`
+  - `src/modules/tasks/components/ProjectTodoList.module.css`:刪除重複的 `.checkbox`、`.checkboxChecked` 與優先級 tone 樣式規則
+  - `src/modules/tasks/components/ProjectDueSection.tsx`:改用 `CheckboxMark` 取代原本手組 class 的 `<span>`
+  - `src/modules/tasks/components/ProjectDueSection.module.css`:刪除重複的 `.checkbox` 與優先級 tone 樣式規則
+  - `src/modules/tasks/components/ReadOnlyChecklist.tsx`:改用 `CheckboxMark` 取代原本的 `.checkBox` `<span>`
+  - `src/modules/tasks/components/ReadOnlyChecklist.module.css`:刪除重複的 `.checkBox` 與 `.checkBoxChecked` 樣式規則
+- 驗證結果:
+  - `npx next typegen`、`npx tsc --noEmit`、`npm run lint`、`npm test` 全數通過(852 tests pass, 0 fail, 0 skipped)
+
+

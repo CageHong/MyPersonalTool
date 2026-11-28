@@ -1,3 +1,4 @@
+import { CheckboxMark } from './Checkbox'
 import { formatListDate, isOverdue } from '@/modules/tasks/lib/date'
 import type { ProjectTodoDueItem } from '@/modules/tasks/lib/projectTodos'
 import { priorityLevel } from '@/modules/tasks/lib/tasks'
@@ -24,12 +25,6 @@ export default function ProjectDueSection({ items, today, onSelectItem }: Props)
         {items.map((item) => {
           const level = priorityLevel(item.priority ?? 0)
           const overdue = isOverdue(item.dueDate, today)
-          const checkboxClasses = [
-            styles.checkbox,
-            level !== undefined ? styles[level.tone] : '',
-          ]
-            .filter(Boolean)
-            .join(' ')
 
           return (
             <li
@@ -38,7 +33,7 @@ export default function ProjectDueSection({ items, today, onSelectItem }: Props)
               onClick={() => onSelectItem(item.projectId, item.line)}
             >
               <div className={styles.main}>
-                <span className={checkboxClasses} aria-hidden="true" />
+                <CheckboxMark tone={level?.tone} />
                 <button
                   type="button"
                   className={styles.rowButton}

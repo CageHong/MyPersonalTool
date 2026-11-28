@@ -1,4 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react'
+import { CheckboxMark } from './Checkbox'
 import ConfirmDialog from './ConfirmDialog'
 import TaskListSkeleton from './TaskListSkeleton'
 import { formatListDate, isOverdue } from '@/modules/tasks/lib/date'
@@ -25,19 +26,6 @@ type Props = {
   onRemoveManual: (projectId: string) => Promise<void>
   leftToggle?: ReactNode
   rightToggle?: ReactNode
-}
-
-function ReadOnlyCheckbox({ done, priority }: { done: boolean; priority: 1 | 3 | 5 | null }) {
-  const level = priorityLevel(priority ?? 0)
-  const classes = [
-    styles.checkbox,
-    done ? styles.checkboxChecked : '',
-    !done && level !== undefined ? styles[level.tone] : '',
-  ]
-    .filter(Boolean)
-    .join(' ')
-
-  return <span className={classes} aria-hidden="true" />
 }
 
 export default function ProjectTodoList({
@@ -173,7 +161,10 @@ export default function ProjectTodoList({
                         data-project-line={task.line}
                       >
                         <div className={styles.main}>
-                          <ReadOnlyCheckbox done={task.done} priority={task.priority} />
+                          <CheckboxMark
+                            checked={task.done}
+                            tone={priorityLevel(task.priority ?? 0)?.tone}
+                          />
                           <button
                             type="button"
                             className={styles.title}
@@ -225,9 +216,9 @@ export default function ProjectTodoList({
                                 data-project-line={subtask.line}
                               >
                                 <div className={styles.main}>
-                                  <ReadOnlyCheckbox
-                                    done={subtask.done}
-                                    priority={subtask.priority}
+                                  <CheckboxMark
+                                    checked={subtask.done}
+                                    tone={priorityLevel(subtask.priority ?? 0)?.tone}
                                   />
                                   <button
                                     type="button"
