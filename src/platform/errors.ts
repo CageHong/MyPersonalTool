@@ -15,9 +15,9 @@ export class ValidationErrorBase extends Error {
 
 // 指定的 id 不存在
 export class NotFoundErrorBase extends Error {
-  readonly id: number
+  readonly id: number | string
 
-  constructor(message: string, id: number) {
+  constructor(message: string, id: number | string) {
     super(message)
     this.name = 'NotFoundError'
     this.id = id

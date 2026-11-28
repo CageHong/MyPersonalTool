@@ -56,6 +56,10 @@
 | PUT | `/api/tasks/reminders/:reminderId` | 整份替換提醒設定(沿用原 owner) |
 | DELETE | `/api/tasks/reminders/:reminderId` | 刪除個別提醒;成功 204 |
 | GET | `/api/tasks/upcoming-notifications` | 接下來 24 小時會送的通知,依日期、時刻排序;每筆 `{ kind: 'summary', date, time, summary, title }`、`{ kind: 'habit', date, time, reminderId, habitId, title }` 或 `{ kind: 'task', date, time, reminderId, taskId, ruleId, title }`(實例還沒產生時 `taskId` 是 null)。規則見 decisions §6j |
+| GET | `/api/tasks/project-todos` | 列出所有專案待辦來源 `{ configured, projects }`（每筆 `{ id, name, path, origin, missing }`）；設定檔不存在時 `configured: false` |
+| GET | `/api/tasks/project-todos/dated` | 列出所有專案中未完成且有截止日的任務與子任務 `{ configured, items }`（依 `dueDate` 升冪、專案順序與行號排序）；前端再用 `filterProjectTodosByScope` 依今天/未來 7 天篩選 |
+| GET | `/api/tasks/project-todos/:id` | 取得單一專案待辦詳情 `{ project, groups, issues }`；`missing: true` 時回空 `groups` 與 `issues` |
+| DELETE | `/api/tasks/project-todos/:id` | 從設定檔 `files` 移除手動列出的專案來源，成功 204；自動探測來源不可移除，回 400（`id: 'cannot_remove_auto'`） |
 
 用 PATCH 不用 PUT:勾完成只改 `completedAt` 一個欄位,不是整個資源替換。
 

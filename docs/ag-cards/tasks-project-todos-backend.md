@@ -135,7 +135,24 @@
 
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
+  - `src/platform/errors.ts`: 將 `NotFoundErrorBase.id` 型別放寬為 `number | string`。
+  - `src/modules/tasks/server/errors.ts`: 新增 `ProjectTodoNotFoundError`（直接傳入專案 `id`）與 `ProjectTodosConfigError`（不繼承平台基底，由 `handleError` 映成 500）。
+  - `src/modules/tasks/lib/projectTodos.ts`: 新增 `parseProjectTodos`、`filterProjectTodosByScope` 與相關型別（含 `⏫`/`🔼`/`🔽`、`📅 YYYY-MM-DD`、行尾解析與 12 種 issue 處理）。
+  - `src/modules/tasks/lib/projectTodos.filter.test.ts`: 為 `filterProjectTodosByScope` 補齊逾期、今天、第 6 天與第 7 天的邊界測試。
+  - `src/modules/tasks/server/projectTodos.ts`: 新增 `loadProjectTodosConfig`、`discoverProjectTodoSources`、`listProjectTodoSources`、`getProjectTodoDetail`、`listDatedProjectTodos`、`removeManualProjectTodoSource`。
+  - `src/app/api/tasks/project-todos/route.ts`: 新增 `GET /api/tasks/project-todos`。
+  - `src/app/api/tasks/project-todos/dated/route.ts`: 新增 `GET /api/tasks/project-todos/dated`。
+  - `src/app/api/tasks/project-todos/[id]/route.ts`: 新增 `GET` 與 `DELETE /api/tasks/project-todos/:id`（格式不符直接回 400 與 `{ projectId: 'invalid' }`）。
+  - `docs/tasks/api.md`: 補上上述 4 個端點說明。
 - 沒做什麼、為什麼:
+  - 未做 `due?scope=` 端點與 `http.ts` 修改（依主線審查第 1、4 點改為 `dated` 端點與 route 內直接驗證）。
+  - 未做前端元件與瀏覽器 / `curl` 實測（依卡片範圍由下一張卡與主線處理）。
 - 每個完成條件怎麼驗證的:
+  - `npx next typegen`、`npx tsc --noEmit`、`npm run lint`、`npm test` 皆於最後一次修改後執行並全部通過（846/846 測試通過）。
+  - `git status` 與 `git diff --stat` 確認兩支主線測試未改動，且僅修改允許清單內的檔案。
+  - `docs/tasks/api.md` 已補入新端點；route handler 僅解析請求、呼叫 `server/` 與回傳 JSON。
 - 最可能出錯的地方:
+  - `src/app/api/tasks/project-todos/` 的 route handler 尚未經過 `curl` / Next.js 實際 HTTP 請求實測（尤其是 `DELETE` 原子寫回與 400/404/500 回應格式）。
+  - `parseProjectTodos` 若遇非標準空白或特殊 Unicode 標題字元，可能與日後實際 `OB_*/待辦.md` 檔案有未覆蓋到的邊界。
 - 疑問:
+  - 無。
