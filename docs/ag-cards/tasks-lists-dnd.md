@@ -77,6 +77,18 @@
 - 一點實作細節先向主線確認:
   - `MouseSensor` 在桌機滑鼠與觸控板上都適用 `distance: 5`,但部分混合裝置在觸控螢幕上可能會送 pointer event 而非 mouse event;若改用 `GuardedPointerSensor`(設 `distance: 5`,對 `pointerType === 'touch'` 交由 `GuardedTouchSensor` 的 `delay: 250, tolerance: 5` 處理)可涵蓋得更完整,兩者行為皆符合「滑鼠移動超過 5px、觸控長按才開始」。
 
+### 主線確認(2026-11-28)
+
+計畫通過,可以開始實作。兩件事照計畫:自動展開只在拖曳期間,真的放進去才記成展開;觸控長按 250ms。
+
+疑問的答覆:用 `GuardedPointerSensor`(`distance: 5`,遇到 `pointerType === 'touch'` 不啟動)加 `GuardedTouchSensor`(`delay: 250, tolerance: 5`),不要用 `MouseSensor`。
+
+另外注意:
+- 拖的是**任務**時,左欄的 `SortableContext` 不能讓清單列跟著位移(清單只當接收目標);拖的是清單或資料夾時才有排序的位移動畫。在回報的「最可能出錯的地方」說明怎麼做到的。
+- 右欄 checklist 已有自己的 `DndContext`;新的 `DndContext` 只包左欄與中欄,不要把右欄包進去,兩者互不影響。在回報說明。
+- 拖曳中與放下後的焦點:放下後照既有的遞補規則;取消拖曳(Esc 或放回原處)不送任何請求。
+- 跨層兩段式請求的中間狀態:第一步(改 `folderId`)成功、第二步(排序)失敗時,停下、重抓、顯示錯誤即可,不要嘗試回滾。
+
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
 - 沒做什麼、為什麼:
