@@ -155,3 +155,18 @@
   - `ThreeColumnLayout.tsx` 中 `projectDetailLoading` 與 `selectedProjectLine` 網址清理 `useEffect` 的時序(切換專案或同步後行號位移/失效時清掉 `line`),以及「今天 / 未來 7 天」切進時非同步載入 `datedProjectTodos` 後 `TaskList` 空狀態切換的視覺表現,建議在沙盒實測時重點確認
 - 疑問:
   - 無
+
+## 主線審查(實作)
+
+實作與使用者的沙盒實測都通過。只修一件事,**低風險**(不改行為,只改外觀的實作方式):
+
+**唯讀勾選框只留一份。** 現在有三份各自重畫的唯讀勾選框,CSS 都抄自 `Checkbox.module.css`:`ProjectTodoList.tsx` 的 `ReadOnlyCheckbox`、`ProjectDueSection.tsx` 的 `checkbox` span、`ReadOnlyChecklist.tsx` 的 `checkBox`(垃圾桶詳情用)。
+
+1. `Checkbox.tsx` 另外匯出一個只顯示的元件(例如 `CheckboxMark({ checked, tone })`),render `<span aria-hidden="true">`,沿用 `Checkbox.module.css`;CSS 讓勾選樣式同時套在 `.checkbox:checked` 與 `.checkbox.checked`(或等效寫法),不複製規則
+2. 三處都改用它,刪掉各自 `.module.css` 裡重複的勾選框規則
+3. 外觀不能變:勾選、未勾選、三種優先級顏色都與現在相同(使用者會在沙盒再看一次)
+
+可以改的檔案:`Checkbox.tsx`、`Checkbox.module.css`、`ProjectTodoList.*`、`ProjectDueSection.*`、`ReadOnlyChecklist.*`。完成後照低風險回報(改了哪些檔案、每個一行、`tsc` 與 `lint` 結果),寫在下面「回報(修正)」並 commit。
+
+## 回報(修正)
+
