@@ -130,3 +130,11 @@
   - 刪除正在檢視的清單時,`refetchLists()` 會先以 `flushSync` 更新清單列表,而 Next.js `router.replace` 更新 `useSearchParams()` 較慢,會觸發「清單不存在時回到預設視圖 `open`」的 `useEffect` 蓋掉 `view=inbox`。已在 `ThreeColumnLayout` 以 `deletedListRedirectRef` 標記剛刪除的清單 id 避免被該 effect 覆寫,並經 Headless Chrome 實測通過。
 - 疑問:
   - 無。
+
+## 主線審查後追加(2026-11-28)
+
+審查通過,只差一項,在這個分支補完:
+
+- 已歸檔清單的右欄唯讀呈現(`TaskDetail` 的 `readOnly` 分支)要顯示唯讀的 checklist,比照 `TrashDetail` 的做法(能共用就抽出共用,不要複製一份)。沒有 checklist 時照 `TrashDetail` 的空狀態。
+- 可以改的檔案:`TaskDetail.tsx`、`TrashDetail.tsx` 與它們的 CSS;若抽出共用元件,新增在 `components/`。
+- 完成條件同上(`typegen`、`tsc`、`lint`、`test`),並在沙盒點進一個已歸檔清單、選取有 checklist 的任務確認畫面。在下面補一段「追加回報」後 commit,然後停下。
