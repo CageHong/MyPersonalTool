@@ -1,4 +1,5 @@
 import { listKeyOf, type ListKey } from './listView'
+import { PROJECT_TODO_ID_PATTERN, type ProjectTodoSummary } from './projectTodos'
 import type { Task } from './tasks'
 import { DEFAULT_VIEW, filterTasks, parseView, type ViewId } from './views'
 
@@ -29,6 +30,7 @@ export type ListsResponse = {
 export type Selection =
   | { kind: 'view'; view: ViewId }
   | { kind: 'list'; listId: number }
+  | { kind: 'project'; projectId: string }
 
 export type SidebarNode =
   | { type: 'folder'; folder: ListFolder; lists: TaskList[] }
@@ -65,19 +67,25 @@ function parsePositiveInt(raw: string | null): number | null {
   return Number.isSafeInteger(n) && n > 0 ? n : null
 }
 
-// 網址解析:view=list&list=<正整數> 為自訂清單;list 無效時回到預設視圖(decisions §6i)
+// 網址解析:view=list&list=<正整數> 為自訂清單;view=project&project=<id> 為專案清單;無效時回到預設視圖(decisions §6i, §6l)
 export function parseSelection(params: URLSearchParams): Selection {
   const rawView = params.get('view')
   if (rawView === 'list') {
     const listId = parsePositiveInt(params.get('list'))
     return listId !== null ? { kind: 'list', listId } : { kind: 'view', view: DEFAULT_VIEW }
   }
+  if (rawView === 'project') {
+    const projectId = params.get('project')
+    return projectId !== null && PROJECT_TODO_ID_PATTERN.test(projectId)
+      ? { kind: 'project', projectId }
+      : { kind: 'view', view: DEFAULT_VIEW }
+  }
   return { kind: 'view', view: parseView(rawView) }
 }
 
 // 確認選取的清單存在(未歸檔或已歸檔皆可);已被刪除時回到預設視圖
 export function resolveSelection(selection: Selection, lists: ListsResponse): Selection {
-  if (selection.kind === 'view') {
+  if (selection.kind !== 'list') {
     return selection
   }
   const exists =
@@ -86,17 +94,43 @@ export function resolveSelection(selection: Selection, lists: ListsResponse): Se
   return exists ? selection : { kind: 'view', view: DEFAULT_VIEW }
 }
 
-export function selectionListKey(selection: Selection): ListKey | null {
-  return selection.kind === 'list' ? `list:${selection.listId}` : listKeyOf(selection.view)
+// 確認選取的專案存在且已設定專案待辦;否則回到預設視圖
+export function resolveProjectSelection(
+  selection: Selection,
+  projects: ProjectTodoSummary[],
+  configured: boolean,
+): Selection {
+  if (selection.kind !== 'project') {
+    return selection
+  }
+  if (!configured) {
+    return { kind: 'view', view: DEFAULT_VIEW }
+  }
+  return projects.some((p) => p.id === selection.projectId)
+    ? selection
+    : { kind: 'view', view: DEFAULT_VIEW }
 }
 
-// 新增任務的預設:今天 / 未來 7 天 → 日期今天、進收集箱;自訂清單 → 無日期、進該清單;收集箱 / 全部未完成 → 無日期、進收集箱
+export function selectionListKey(selection: Selection): ListKey | null {
+  if (selection.kind === 'list') {
+    return `list:${selection.listId}`
+  }
+  if (selection.kind === 'project') {
+    return null
+  }
+  return listKeyOf(selection.view)
+}
+
+// 新增任務的預設:今天 / 未來 7 天 → 日期今天、進收集箱;自訂清單 → 無日期、進該清單;收集箱 / 全部未完成 / 專案 → 無日期、進收集箱
 export function newTaskDefaults(
   selection: Selection,
   today: string,
 ): { dueDate: string | null; listId: number | null } {
   if (selection.kind === 'list') {
     return { dueDate: null, listId: selection.listId }
+  }
+  if (selection.kind === 'project') {
+    return { dueDate: null, listId: null }
   }
   if (selection.view === 'today' || selection.view === 'next7') {
     return { dueDate: today, listId: null }

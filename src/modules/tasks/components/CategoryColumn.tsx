@@ -28,6 +28,7 @@ import {
   type FlatSidebarItem,
   type SidebarHover,
 } from '@/modules/tasks/lib/sidebarDrop'
+import type { ProjectTodoSummary } from '@/modules/tasks/lib/projectTodos'
 import type { Task } from '@/modules/tasks/lib/tasks'
 import type { ViewId } from '@/modules/tasks/lib/views'
 import styles from './CategoryColumn.module.css'
@@ -76,6 +77,8 @@ type Props = {
   onCreateFolder: (name: string) => Promise<ApiError | null>
   onUpdateFolder: (id: number, name: string) => Promise<ApiError | null>
   onDeleteFolder: (id: number) => Promise<ApiError | null>
+  projectTodosConfigured: boolean
+  projectTodos: ProjectTodoSummary[]
 }
 
 function InboxDroppableButton({
@@ -309,6 +312,8 @@ export default function CategoryColumn({
   onCreateFolder,
   onUpdateFolder,
   onDeleteFolder,
+  projectTodosConfigured,
+  projectTodos,
 }: Props) {
   // 「＋」新增選單(新增清單 / 新增資料夾)
   const [addMenuOpen, setAddMenuOpen] = useState(false)
@@ -366,6 +371,10 @@ export default function CategoryColumn({
 
   function isListCurrent(id: number): boolean {
     return selection.kind === 'list' && selection.listId === id
+  }
+
+  function isProjectCurrent(id: string): boolean {
+    return selection.kind === 'project' && selection.projectId === id
   }
 
   const isDraggingTask = activeDrag?.kind === 'task'
@@ -643,6 +652,54 @@ export default function CategoryColumn({
             )
           })}
         </div>
+
+        {projectTodosConfigured && (
+          <>
+            <div className={styles.separator} role="separator" />
+
+            <div className={styles.projectsSection}>
+              <div className={styles.sectionHeader}>
+                <span className={styles.sectionTitle}>專案</span>
+              </div>
+              {projectTodos.length === 0 ? (
+                <p className={styles.projectsEmpty}>沒有找到專案待辦</p>
+              ) : (
+                projectTodos.map((project) => {
+                  const current = isProjectCurrent(project.id)
+                  return (
+                    <button
+                      key={project.id}
+                      type="button"
+                      className={current ? `${styles.view} ${styles.current}` : styles.view}
+                      onClick={() => onSelect({ kind: 'project', projectId: project.id })}
+                      aria-current={current}
+                    >
+                      <span className={styles.rowLabel}>{project.name}</span>
+                      {project.missing ? (
+                        <span className={styles.projectMissing}>找不到檔案</span>
+                      ) : (
+                        <>
+                          {project.issueCount > 0 && (
+                            <span
+                              className={styles.projectWarning}
+                              title={`${project.issueCount} 個格式或待辦提醒`}
+                              aria-label={`${project.issueCount} 個問題`}
+                            >
+                              !
+                            </span>
+                          )}
+                          {project.openCount > 0 && (
+                            <span className={styles.count}>{project.openCount}</span>
+                          )}
+                        </>
+                      )}
+                    </button>
+                  )
+                })
+              )}
+            </div>
+          </>
+        )}
 
         <div className={styles.separator} role="separator" />
 

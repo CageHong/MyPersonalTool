@@ -247,6 +247,7 @@
   /* ---- 狀態 ---- */
   --color-overdue: var(--palette-red-deep);
   --color-error-text: var(--palette-red-deep);
+  --color-warning-text: var(--palette-amber);
   /* 無優先級:空心旗與勾選框框線共用。比有優先級的顏色淡,才分得出來;
      是清單上的多數,仍要過非文字 3:1(cream 4.1、beige 3.6、選取列底 3.1) */
   --color-priority-none: var(--palette-stone);

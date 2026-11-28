@@ -131,7 +131,27 @@
 
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
+  - `src/modules/tasks/lib/projectTodos.ts`:匯出 `PROJECT_TODO_ID_PATTERN`、補上回應與摘要型別,並新增 `summarizeProjectTodos` 與 `findProjectTodoByLine` 純函式
+  - `src/modules/tasks/server/projectTodos.ts`:擴充 `listProjectTodoSources()` 為每筆來源計算 `openCount`(不含子任務)與 `issueCount`(錯誤 + 警告),`missing` 時皆為 0
+  - `src/modules/tasks/server/projectTodos.test.ts`:新增 `listProjectTodoSources` 測試(不改既有測試)
+  - `src/modules/tasks/lib/lists.ts`:`Selection` 擴充 `project` 分支,支援 `?view=project&project=<id>` 解析(共用 `PROJECT_TODO_ID_PATTERN`)、新增 `resolveProjectSelection`,並補上 `selectionListKey` 與 `newTaskDefaults` 分支
+  - `src/modules/tasks/lib/lists.test.ts`:新增 `project` 選取解析與 `resolveProjectSelection` 測試(不改既有測試)
+  - `src/modules/tasks/lib/errors.ts`:新增 `projectTodoMessage` 與 12 種 issue reason 的中文對照 `projectTodoIssueMessage`(含中文 fallback)
+  - `src/app/globals.css`:在狀態區新增語意層變數 `--color-warning-text: var(--palette-amber);`
+  - `src/modules/tasks/components/CategoryColumn.tsx` & `.module.css`:在清單區下方固定渲染「專案」區塊(`configured: false` 隱藏,無專案時顯示「沒有找到專案待辦」),顯示 `openCount`、警告標記與 `missing` 標示,不可拖曳且無管理選單
+  - `src/modules/tasks/components/ProjectTodoList.tsx` & `.module.css`:新增專案待辦中欄唯讀清單(標題與「同步」鈕、issues 錯誤/警告區、依 `##` 分組與子任務縮排、`missing` 狀態與手動來源「移除」`ConfirmDialog`)
+  - `src/modules/tasks/components/ProjectTodoDetail.tsx` & `.module.css`:新增右欄唯讀詳情(標題、母任務、分組、截止日、優先級、子任務清單、來源路徑與行號)
+  - `src/modules/tasks/components/ProjectDueSection.tsx` & `.module.css`、`TaskList.tsx`:新增「今天 / 未來 7 天」最後的唯讀「專案」分組(點擊跳轉該專案清單),且有專案項目時不顯示空狀態
+  - `src/modules/tasks/components/ThreeColumnLayout.tsx`:串接專案列表/詳情/到期項目抓取(切入或同步單一專案時同步重抓左欄)、網址 `line` 清理、右欄抽屜與移除流程
+  - `docs/tasks/ui/project-todos.md` & `docs/tasks/api.md`:新增專案待辦 UI 規格文件(含行號選取的已知限制)並更新 `GET /api/tasks/project-todos` 回傳欄位說明
 - 沒做什麼、為什麼:
+  - 瀏覽器實測由使用者在沙盒 `http://localhost:3099/tasks` 進行(未自行啟動 dev server 或操作瀏覽器)
+  - 未修改 `src/app/api/tasks/project-todos/[id]/route.ts`(不在可改檔案範圍,照主線審查維持原狀)
 - 每個完成條件怎麼驗證的:
+  - `npx next typegen`、`npx tsc --noEmit`、`npm run lint`、`npm test`:全部執行並通過(852 tests pass, 0 failures;既有測試皆未修改)
+  - 新的純函式測試:在 `server/projectTodos.test.ts` 與 `lib/lists.test.ts` 補齊計數與 selection 測試並通過
+  - 樣式檢查:所有新增 `.module.css` 僅使用 `globals.css` 語意層變數與設計 token,只在 `globals.css` 新增 `--color-warning-text` 指向既有 `--palette-amber`
 - 最可能出錯的地方:
+  - `ThreeColumnLayout.tsx` 中 `projectDetailLoading` 與 `selectedProjectLine` 網址清理 `useEffect` 的時序(切換專案或同步後行號位移/失效時清掉 `line`),以及「今天 / 未來 7 天」切進時非同步載入 `datedProjectTodos` 後 `TaskList` 空狀態切換的視覺表現,建議在沙盒實測時重點確認
 - 疑問:
+  - 無

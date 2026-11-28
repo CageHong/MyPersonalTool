@@ -4,10 +4,12 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { toolDataPath } from '@/platform/dataDir'
 import {
   parseProjectTodos,
+  summarizeProjectTodos,
   type ProjectTodoDueItem,
   type ProjectTodoGroup,
   type ProjectTodoIssue,
   type ProjectTodoSource,
+  type ProjectTodoSummary,
 } from '../lib/projectTodos'
 import { ProjectTodoNotFoundError, ProjectTodosConfigError, ValidationError } from './errors'
 
@@ -159,12 +161,20 @@ export function discoverProjectTodoSources(config: ProjectTodosConfig): ProjectT
 
 export function listProjectTodoSources(
   configPath: string = defaultProjectTodosConfigPath(),
-): { configured: boolean; projects: ProjectTodoSource[] } {
+): { configured: boolean; projects: ProjectTodoSummary[] } {
   const config = loadProjectTodosConfig(configPath)
   if (!config) {
     return { configured: false, projects: [] }
   }
-  return { configured: true, projects: discoverProjectTodoSources(config) }
+  const projects = discoverProjectTodoSources(config).map((source): ProjectTodoSummary => {
+    if (source.missing) {
+      return { ...source, openCount: 0, issueCount: 0 }
+    }
+    const text = readFileSync(source.path, 'utf8')
+    const { openCount, issueCount } = summarizeProjectTodos(parseProjectTodos(text))
+    return { ...source, openCount, issueCount }
+  })
+  return { configured: true, projects }
 }
 
 export function getProjectTodoDetail(
