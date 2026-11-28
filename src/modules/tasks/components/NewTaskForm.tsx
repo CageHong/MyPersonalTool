@@ -8,17 +8,19 @@ import styles from './NewTaskForm.module.css'
 
 type Props = {
   today: string
+  defaults: { dueDate: string | null; listId: number | null }
   // 新增列的錯誤走泛用路徑,顯示在中欄新增列正下方,不做欄位標示
   onCreate: (input: NewTask) => Promise<ApiError | null>
   // 批次貼上:每一行一筆,整批成功才建立
   onCreateMany: (inputs: NewTask[]) => Promise<ApiError | null>
 }
 
-// 整列是一個草稿單位,送出成功後一次清掉;形狀就是 POST 要送的那三個欄位
-const EMPTY: NewTask = { title: '', dueDate: null, priority: 0 }
-
-export default function NewTaskForm({ today, onCreate, onCreateMany }: Props) {
-  const [draft, setDraft] = useState<NewTask>(EMPTY)
+export default function NewTaskForm({ today, defaults, onCreate, onCreateMany }: Props) {
+  const [draft, setDraft] = useState<NewTask>({
+    title: '',
+    dueDate: defaults.dueDate,
+    priority: 0,
+  })
   // 自己送出的請求還沒回來時擋掉第二次送出(同 NewChecklistItemForm)。
   // 不停用也不設 readOnly:使用者可以接著打下一筆。
   // 同一段文字連按兩次 Enter:第二次在這裡直接 return;請求回來時輸入框還是那段字就清空,
@@ -34,35 +36,36 @@ export default function NewTaskForm({ today, onCreate, onCreateMany }: Props) {
       return
     }
 
-    const submitted = draft
+    const submitted = { ...draft, listId: defaults.listId }
     pendingRef.current = true
     const failure = await onCreate(submitted)
     pendingRef.current = false
 
     if (failure === null) {
-      // 只清掉和送出時相同的欄位:等待期間使用者改過的東西都留著
+      // 只清掉和送出時相同的欄位:等待期間使用者改過的東西都留著;日期回到目前檢視的預設
       setDraft((current) => ({
-        title: current.title === submitted.title ? EMPTY.title : current.title,
-        dueDate: current.dueDate === submitted.dueDate ? EMPTY.dueDate : current.dueDate,
-        priority: current.priority === submitted.priority ? EMPTY.priority : current.priority,
+        title: current.title === submitted.title ? '' : current.title,
+        dueDate: current.dueDate === submitted.dueDate ? defaults.dueDate : current.dueDate,
+        priority: current.priority === submitted.priority ? 0 : current.priority,
       }))
     }
   }
 
-  // 貼上多行:每一行建立一筆,日期與優先級套用新增列目前的草稿;成功後草稿的這兩項清掉,
-  // 輸入框裡原本打的字不動(它不是這一批的一部分)
+  // 貼上多行:每一行建立一筆,日期、優先級與清單套用新增列目前的草稿與預設;成功後草稿清回預設
   const bulk = useBulkPaste({
     noun: '任務',
     value: draft.title,
     onChange: (title) => setDraft((current) => ({ ...current, title })),
     onCreateMany: async (titles) => {
       const { dueDate, priority } = draft
-      const failure = await onCreateMany(titles.map((title) => ({ title, dueDate, priority })))
+      const failure = await onCreateMany(
+        titles.map((title) => ({ title, dueDate, priority, listId: defaults.listId })),
+      )
       if (failure === null) {
         setDraft((current) => ({
           title: current.title,
-          dueDate: current.dueDate === dueDate ? EMPTY.dueDate : current.dueDate,
-          priority: current.priority === priority ? EMPTY.priority : current.priority,
+          dueDate: current.dueDate === dueDate ? defaults.dueDate : current.dueDate,
+          priority: current.priority === priority ? 0 : current.priority,
         }))
       }
     },

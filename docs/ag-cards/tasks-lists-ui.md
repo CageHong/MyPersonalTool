@@ -106,7 +106,27 @@
 
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
+  - `src/modules/tasks/lib/lists.ts`(新):實作 `parseSelection`、`resolveSelection`、`selectionListKey`、`newTaskDefaults`、`sidebarTree`、`sidebarCounts`、`parseStoredListsCollapse` 與計算刪除清單進垃圾桶筆數的純函式 `trashCountOnDeleteList`(扣除進行中規則今天之後、未完成的實例)。
+  - `src/modules/tasks/lib/tasks.ts`:`NewTask` 加入 `listId?: number | null`。
+  - `src/modules/tasks/lib/errors.ts`:加入 `listMessage` 與 `folderMessage` 中文 404 訊息。
+  - `src/modules/tasks/components/ListNameDialog.tsx` + `.module.css`(新):新增與重新命名清單／資料夾共用的 `<dialog>`,失敗時保留輸入值並顯示中文錯誤。
+  - `src/modules/tasks/components/ListManageMenu.tsx` + `.module.css`(新):左欄 `⋯` 與右鍵共用的管理選單,依未歸檔清單／已歸檔清單／資料夾顯示對應操作。
+  - `src/modules/tasks/components/ListPickerMenu.tsx` + `.module.css`(新):抽出共用的 `ListPickerOptions`,供右欄 `ListPickerDropdown` 與中欄任務列右鍵 `TaskContextMenu` 使用。
+  - `src/modules/tasks/components/CategoryColumn.tsx` + `.module.css`:依 §6i「UI」表重排左欄順序與分隔線,支援資料夾與「已歸檔」區收合(`localStorage`)、`＋` 新增、未完成筆數、`⋯` 與右鍵管理選單、刪除清單確認對話框。
+  - `src/modules/tasks/components/NewTaskForm.tsx`:接收 `defaults` 套用到一般新增與批次貼上,送出後重設回目前檢視預設日期。
+  - `src/modules/tasks/components/TaskItem.tsx`:支援 `readOnly` 隱藏勾選框與 `onContextMenu` 觸發移到清單。
+  - `src/modules/tasks/components/TaskList.tsx` + `.module.css`:支援自訂清單標題、已歸檔清單唯讀狀態(隱藏新增列、標題下顯示「已歸檔」與「取消歸檔」按鈕)及任務列右鍵 `TaskContextMenu`(已完成的重複實例不開啟)。
+  - `src/modules/tasks/components/TaskDetail.tsx` + `.module.css`:加入「清單」選單(未完成重複實例改規則 `listId` 並旁註說明;已完成重複實例不顯示),並支援已歸檔清單的唯讀呈現。
+  - `src/modules/tasks/components/ThreeColumnLayout.tsx`:改用 `Selection` 同步 `view=list&list=<id>` 網址狀態,串接 `/api/tasks/lists*` 與 `archivedListIds`,處理刪除目前清單後切回收集箱。
+  - `docs/tasks/ui/lists.md`(新)與 `docs/tasks/ui/layout.md`:補齊自訂清單 UI 行為與網址狀態文件。
 - 沒做什麼、為什麼:
+  - 沒做左欄拖曳排序、拖進資料夾與任務拖到左欄(屬卡 B2)。
+  - 沒改 `src/app/globals.css`(既有語意層 CSS 變數已足夠)。
 - 每個完成條件怎麼驗證的:
+  - `npx next typegen && npx tsc --noEmit && npm run lint && npm test`:全部通過,772/772 測試通過(含 `lib/lists.test.ts`)。
+  - 沙盒 dev server + Headless Chrome 實際操作驗證:依序完成建立資料夾與清單、改名、移進移出資料夾、資料夾收合重整後維持、不確認刪除資料夾、自訂清單新增預設與筆數 1、歸檔後中欄與右欄唯讀、橫幅取消歸檔、右欄移回收集箱、收集箱右鍵選單移回自訂清單、刪除正在看的清單時確認對話框顯示「1 筆任務會移至垃圾桶」並切回 `view=inbox`,測試資料已於結束後清除。
+  - `docs/tasks/ui/lists.md` 與 `docs/tasks/ui/layout.md` 已更新。
 - 最可能出錯的地方:
+  - 刪除正在檢視的清單時,`refetchLists()` 會先以 `flushSync` 更新清單列表,而 Next.js `router.replace` 更新 `useSearchParams()` 較慢,會觸發「清單不存在時回到預設視圖 `open`」的 `useEffect` 蓋掉 `view=inbox`。已在 `ThreeColumnLayout` 以 `deletedListRedirectRef` 標記剛刪除的清單 id 避免被該 effect 覆寫,並經 Headless Chrome 實測通過。
 - 疑問:
+  - 無。

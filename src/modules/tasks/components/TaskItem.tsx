@@ -11,8 +11,10 @@ type Props = {
   // 重複實例的代表才可能大於 0:同規則中代表以外的逾期實例數
   overdueCount: number
   selected: boolean
+  readOnly?: boolean
   onSelect: (id: number) => void
   onToggle: (task: Task) => Promise<ApiError | null>
+  onContextMenu?: (task: Task, event: MouseEvent<HTMLLIElement>) => void
   // 進出中欄的過場。exiting 的列已經不在清單裡,只是畫面上的殘影
   motion?: 'entering' | 'exiting'
   // 退場的高度收完後呼叫,由 TaskList 移除這一列
@@ -23,8 +25,10 @@ export default function TaskItem({
   task,
   overdueCount,
   selected,
+  readOnly = false,
   onSelect,
   onToggle,
+  onContextMenu,
   motion,
   onExited,
 }: Props) {
@@ -77,22 +81,25 @@ export default function TaskItem({
       inert={exiting}
       aria-hidden={exiting || undefined}
       onTransitionEnd={exiting ? handleTransitionEnd : undefined}
+      onContextMenu={!exiting && onContextMenu ? (event) => onContextMenu(task, event) : undefined}
     >
       <div className={styles.main}>
         {/* 任務列的優先級只靠顏色:未勾選時的框線色。文字標籤在右欄與新增列,
             螢幕閱讀器靠 aria-label。勾選後不分優先級一律同色 */}
-        <Checkbox
-          tone={level?.tone}
-          checked={completed}
-          onChange={handleToggle}
-          onClick={stopSelect}
-          data-task-control="checkbox"
-          aria-label={
-            level === undefined
-              ? `完成「${task.title}」`
-              : `完成「${task.title}」,優先級${level.label}`
-          }
-        />
+        {!readOnly && (
+          <Checkbox
+            tone={level?.tone}
+            checked={completed}
+            onChange={handleToggle}
+            onClick={stopSelect}
+            data-task-control="checkbox"
+            aria-label={
+              level === undefined
+                ? `完成「${task.title}」`
+                : `完成「${task.title}」,優先級${level.label}`
+            }
+          />
+        )}
         <button
           type="button"
           className={styles.title}
