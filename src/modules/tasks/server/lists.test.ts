@@ -500,3 +500,17 @@ describe('recurrence rules and lists', () => {
     assert.ok(instances.every((row) => row.listId === list.id))
   })
 })
+
+// 0013 的 SQL 曾少了 ON DELETE SET NULL(drizzle-kit 加欄位時沒帶出);資料庫層的外鍵要跟 schema 一致
+describe('list_id foreign keys', () => {
+  test('task and task_recurrence_rule set list_id to null when a list row is deleted', () => {
+    for (const table of ['task', 'task_recurrence_rule']) {
+      const keys = db.all<{ table: string; from: string; on_delete: string }>(
+        sql.raw(`PRAGMA foreign_key_list(${table})`),
+      )
+      const listKey = keys.find((key) => key.from === 'list_id')
+      assert.equal(listKey?.table, 'task_list', table)
+      assert.equal(listKey?.on_delete, 'SET NULL', table)
+    }
+  })
+})

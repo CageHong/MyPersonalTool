@@ -229,7 +229,8 @@ export function deleteList(id: number, today: string): void {
       .where(and(eq(task.listId, id), isNull(task.deletedAt)))
       .run()
 
-    // drizzle-kit 在 SQLite ALTER TABLE ADD COLUMN 時未帶出 ON DELETE SET NULL,這裡主動清空外鍵
+    // 外鍵已是 ON DELETE SET NULL;這裡仍明確清空,不依賴外鍵動作
+    // (沙盒資料庫是在 0013 補上 SET NULL 之前套用的)
     tx.update(task).set({ listId: null }).where(eq(task.listId, id)).run()
     tx.update(taskRecurrenceRule)
       .set({ listId: null })

@@ -17,5 +17,5 @@ CREATE TABLE `task_list_folder` (
 	`updated_at` integer NOT NULL
 );
 --> statement-breakpoint
-ALTER TABLE `task` ADD `list_id` integer REFERENCES task_list(id);--> statement-breakpoint
-ALTER TABLE `task_recurrence_rule` ADD `list_id` integer REFERENCES task_list(id);
+ALTER TABLE `task` ADD `list_id` integer REFERENCES task_list(id) ON DELETE set null;--> statement-breakpoint
+ALTER TABLE `task_recurrence_rule` ADD `list_id` integer REFERENCES task_list(id) ON DELETE set null;
