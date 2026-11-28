@@ -196,3 +196,19 @@
   - 將 `collapsedFolderIds` 升至 `ThreeColumnLayout.tsx`,拖曳資料夾時以衍生值 `effectiveCollapsedFolderIds = new Set([...collapsedFolderIds, activeDrag.folder.id])` 傳給 `flattenSidebar` 與 `CategoryColumn`,不改動 `collapsedFolderIds` 也不寫 `localStorage`;放下或取消後 `activeDrag` 清為 `null`,資料夾自動恢復原本的展開狀態。
 - **驗證**:
   - 已在最後一次修改後執行 `npx next typegen && npx tsc --noEmit && npm run lint && npm test`,全部通過(`797` 項測試全過,含 `sidebarDrop.test.ts` 全部 25 項)。
+
+## 使用者實測後追加(四):懸浮方塊+白線(2026-11-28)
+
+使用者指定了另一種拖曳方式,規則在 `docs/tasks/decisions.md` §6i「拖曳」表標「二次重做」的六列(已合併進這個分支),取代追加(三)的左右位移與即時縮排。重點:
+
+- 拖清單或資料夾:用 `DragOverlay` 顯示跟著游標的懸浮方塊;原本那一列留在原處、變淡;**其他列完全不動**(不要用 sortable 的讓位位移;可以改用 `useDraggable` + `useDroppable`,或保留 sortable 但不套 transform,在計畫外自行選,回報說明)。
+- 落點:**白線**(新增語意層變數,指向既有的白色色票;不要用強調色)。位置與層級由 `lib/sidebarDrop.ts` 新增的 `resolveSidebarHover(flat, activeKey, overKey, ratio)` 決定,規格就是 `lib/sidebarDrop.test.ts` 的 `resolveSidebarHover` 測試;`ratio` 是游標在 over 那一列的垂直位置(0 頂、1 底),由元件從游標座標與那一列的 rect 算出。放下時同一個結果的 `target` 交給 `planSidebarDrop`。
+  - 門檻:清單列以 0.5 分上下;資料夾列(被拖的是清單)`< 0.25` 是前、`> 0.75` 是後、中間是放進去;被拖的是資料夾時一律以 0.5 分前後。
+- 放進資料夾(`kind: 'folder'`):資料夾列顯示選取色,懸浮方塊變淡;不展開、不顯示文字。拿掉「放到「…」」提示與追加(三)的即時縮排。
+- 收合的資料夾停在中間 1 秒自動展開;游標離開這個資料夾的範圍(標題與它的清單)時,**自動展開的**資料夾再收合(原本就展開的不收)。放下或取消後,自動展開的也收回原狀(不寫 localStorage)。
+- 被拖的是資料夾時,拖曳期間把它當成收合(沿用追加(三))。
+- 拿掉 `projectSidebarDrop`、`SIDEBAR_INDENT_WIDTH` 與 `onDragMove` 的水平位移(沒用到就刪)。
+- 任務拖到左欄的部分不變(只亮游標底下那一列)。
+- 資料夾的淺底色區塊照追加(三)的扁平畫法保留。
+
+可以改的檔案同上。完成條件:`typegen`、`tsc`、`lint`、`test` 全過(`resolveSidebarHover` 的測試現在會失敗,是預期的;測試就是規格)。補「追加回報(四)」,說明:其他列怎麼做到完全不動、`ratio` 怎麼算、1 秒展開與離開收合的計時器怎麼清理(放下、取消、離開、換到別的資料夾);commit 後停下。瀏覽器實測由使用者做。
