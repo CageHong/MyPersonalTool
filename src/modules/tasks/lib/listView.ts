@@ -22,12 +22,17 @@ export type ViewSettings = {
 // GET /api/tasks/list-views 的一筆
 export type StoredViewSettings = ViewSettings & { listKey: string }
 
-// 有設定可存的清單:畫任務的智慧檢視。習慣視圖不走任務的分組與排序
-export const LIST_KEYS = ['today', 'next7', 'open', 'done'] as const
-export type ListKey = (typeof LIST_KEYS)[number]
+// 有設定可存的清單:畫任務的智慧檢視、收集箱與自訂清單。習慣視圖不走任務的分組與排序
+export const LIST_KEYS = ['today', 'next7', 'open', 'done', 'inbox'] as const
+export type ListKey = (typeof LIST_KEYS)[number] | `list:${number}`
+
+const CUSTOM_LIST_KEY_PATTERN = /^list:[1-9]\d*$/
 
 export function isListKey(value: unknown): value is ListKey {
-  return typeof value === 'string' && (LIST_KEYS as readonly string[]).includes(value)
+  return (
+    typeof value === 'string' &&
+    ((LIST_KEYS as readonly string[]).includes(value) || CUSTOM_LIST_KEY_PATTERN.test(value))
+  )
 }
 
 export function listKeyOf(view: ViewId): ListKey | null {
@@ -67,15 +72,13 @@ export const DIRECTION_LABELS: Record<SortBy, Record<SortDirection, string>> = {
 // 沒有存過設定時的值。今天與未來 7 天預設依日期分組:逾期、今天、之後要分得開;
 // 其餘維持原本的樣子(不分組、依建立時間)
 const BASE_SETTINGS: ViewSettings = { groupBy: 'none', sortBy: 'created', sortDirection: 'asc' }
-const DEFAULT_SETTINGS: Record<ListKey, ViewSettings> = {
+const DEFAULT_SETTINGS: Partial<Record<ListKey, ViewSettings>> = {
   today: { ...BASE_SETTINGS, groupBy: 'date' },
   next7: { ...BASE_SETTINGS, groupBy: 'date' },
-  open: BASE_SETTINGS,
-  done: BASE_SETTINGS,
 }
 
 export function defaultSettings(listKey: ListKey): ViewSettings {
-  return DEFAULT_SETTINGS[listKey]
+  return DEFAULT_SETTINGS[listKey] ?? BASE_SETTINGS
 }
 
 // 存過的優先;沒有就用預設

@@ -1,6 +1,6 @@
 import { and, asc, eq, gt, isNull, lt, lte } from 'drizzle-orm'
 import { db } from '../db'
-import { task, taskChecklistItem, taskRecurrenceRule, taskRecurrenceRuleChecklistItem, taskReminder } from '../db/schema'
+import { task, taskChecklistItem, taskList, taskRecurrenceRule, taskRecurrenceRuleChecklistItem, taskReminder } from '../db/schema'
 import { addDaysUtc, expandRule, firstOccurrence, FREQS, type Freq, type RecurrenceSpec } from '../lib/recurrence'
 import { NotFoundError, ValidationError } from './errors'
 import { isCalendarDate, PRIORITY_VALUES } from './validation'
@@ -34,10 +34,28 @@ export type UpdateRuleChanges = {
   notes?: string | null
   priority?: number | null
   excludeFromSummary?: boolean
+  listId?: number | null
   checklist?: string[]
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
+
+// 驗證 listId 指向存在且未歸檔的清單;任務、批次任務、重複規則共用
+export function assertActiveList(executor: typeof db | Tx, listId: unknown): number {
+  if (typeof listId !== 'number' || !Number.isInteger(listId)) {
+    throw new ValidationError({ listId: 'invalid_value' })
+  }
+  const [found] = executor
+    .select({ id: taskList.id, archivedAt: taskList.archivedAt })
+    .from(taskList)
+    .where(eq(taskList.id, listId))
+    .limit(1)
+    .all()
+  if (!found || found.archivedAt !== null) {
+    throw new ValidationError({ listId: 'invalid_value' })
+  }
+  return found.id
+}
 
 // 補齊終點 = 今天 + 6(含),對上「未來 7 天」檢視的邊界
 const FILL_AHEAD_DAYS = 6
@@ -186,6 +204,7 @@ function fillRule(tx: Tx, rule: RecurrenceRule, today: string): void {
         parentTaskId: null,
         recurrenceRuleId: rule.id,
         occurrenceDate: date,
+        listId: rule.listId,
         editedAt: null,
       })
       // 唯一鍵 (recurrenceRuleId, occurrenceDate) 擋掉已存在的實例(如改規則後留下的已完成實例)
@@ -275,6 +294,7 @@ export function createRuleFromTask(
         notes: source.notes,
         priority: source.priority,
         excludeFromSummary: source.excludeFromSummary,
+        listId: source.listId,
         // 原任務就是 first 那天的實例,補齊從隔天開始。
         // 不回溯:first 在過去時從今天開始補,規則建立前的日期沒有被錯過,不產生實例
         generatedThrough: first > yesterday ? first : yesterday,
@@ -367,6 +387,9 @@ export function updateRule(
     if (existing.endedAt !== null) {
       throw new ValidationError({ ruleId: 'ended' })
     }
+    if (changes.listId !== undefined && changes.listId !== null) {
+      assertActiveList(tx, changes.listId)
+    }
 
     // 先用舊規則補到今天 + 6:水位線落後的那段是舊規則下逾期與今天的實例,
     // 照「錯過全部補出」必須存在,不能被後面的 generatedThrough = today 跳過
@@ -399,9 +422,11 @@ export function updateRule(
         nextTemplate.some((title, i) => title !== currentTemplate[i]))
     const scheduleKeys = ['freq', 'interval', 'weekdays', 'startDate', 'until'] as const
     const contentKeys = ['title', 'notes', 'priority', 'excludeFromSummary'] as const
+    const nextListId = 'listId' in changes ? (changes.listId ?? null) : existing.listId
     const scheduleChanged = scheduleKeys.some((key) => merged[key] !== existing[key])
     const contentChanged = contentKeys.some((key) => merged[key] !== existing[key])
-    const ruleChanged = scheduleChanged || contentChanged
+    const listChanged = nextListId !== existing.listId
+    const ruleChanged = scheduleChanged || contentChanged || listChanged
 
     // 沒有實際變化就不重生實例(上面的補齊照常保留)
     if (!ruleChanged && !templateChanged) {
@@ -409,7 +434,7 @@ export function updateRule(
     }
 
     tx.update(taskRecurrenceRule)
-      .set({ ...merged, updatedAt: now() })
+      .set({ ...merged, listId: nextListId, updatedAt: now() })
       .where(eq(taskRecurrenceRule.id, ruleId))
       .run()
     if (nextTemplate !== undefined && templateChanged) {
@@ -417,6 +442,20 @@ export function updateRule(
         .where(eq(taskRecurrenceRuleChecklistItem.ruleId, ruleId))
         .run()
       insertTemplate(tx, ruleId, nextTemplate)
+    }
+
+    // listId 獨立於 contentKeys:所有未完成、不在垃圾桶的實例(含今天與逾期)一併移動(decisions §6i)
+    if (listChanged) {
+      tx.update(task)
+        .set({ listId: nextListId })
+        .where(
+          and(
+            eq(task.recurrenceRuleId, ruleId),
+            isNull(task.completedAt),
+            isNull(task.deletedAt),
+          ),
+        )
+        .run()
     }
 
     if (scheduleChanged) {
@@ -474,26 +513,28 @@ export function updateRule(
   })
 }
 
+export function stopRuleInTx(tx: Tx, ruleId: number, today: string): RecurrenceRuleDetail {
+  const existing = selectRule(tx, ruleId)
+  if (existing.endedAt !== null) {
+    return selectRuleDetail(tx, ruleId)
+  }
+
+  // 同 updateRule:先把落後的那段用現在的規則補出來
+  fillRule(tx, existing, today)
+
+  const timestamp = now()
+  tx.update(taskRecurrenceRule)
+    .set({ endedAt: timestamp, updatedAt: timestamp })
+    .where(eq(taskRecurrenceRule.id, ruleId))
+    .run()
+  deleteFutureIncomplete(tx, ruleId, today)
+
+  return selectRuleDetail(tx, ruleId)
+}
+
 // 冪等:已停止的規則原樣回傳,不寫入
 export function stopRule(ruleId: number, today: string): RecurrenceRuleDetail {
-  return db.transaction((tx) => {
-    const existing = selectRule(tx, ruleId)
-    if (existing.endedAt !== null) {
-      return selectRuleDetail(tx, ruleId)
-    }
-
-    // 同 updateRule:先把落後的那段用現在的規則補出來
-    fillRule(tx, existing, today)
-
-    const timestamp = now()
-    tx.update(taskRecurrenceRule)
-      .set({ endedAt: timestamp, updatedAt: timestamp })
-      .where(eq(taskRecurrenceRule.id, ruleId))
-      .run()
-    deleteFutureIncomplete(tx, ruleId, today)
-
-    return selectRuleDetail(tx, ruleId)
-  })
+  return db.transaction((tx) => stopRuleInTx(tx, ruleId, today))
 }
 
 // 已停止的規則照樣回傳(endedAt 有值)

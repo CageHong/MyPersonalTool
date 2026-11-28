@@ -13,7 +13,7 @@
 | GET | `/api/tasks/tasks` | 列出全部未進垃圾桶的任務;查詢前先補齊重複實例,所以不是 safe,但冪等(水位線 + 唯一鍵) |
 | POST | `/api/tasks/tasks` | 建立;不可設定 `recurrenceRuleId`、`occurrenceDate`(收到回 `VALIDATION_FAILED`,值為 `not_allowed`) |
 | POST | `/api/tasks/tasks/batch` | 批次建立 `{ tasks: [...] }`(每筆同 POST `/api/tasks/tasks` 的 body),1 到 100 筆,整批成功才寫入;成功 201,回傳陣列。錯誤的 `fields` key 是「索引.欄位」 |
-| PATCH | `/api/tasks/tasks/:id` | 部分更新 `{ title?, notes?, dueDate?, dueTime?, scheduledAt?, durationMinutes?, priority?, parentTaskId?, pinned?, excludeFromSummary?, done? }`;不收 `completedAt`;不可設定 `recurrenceRuleId`、`occurrenceDate`(`not_allowed`);垃圾桶內任務回 404;回傳的 task 含唯讀欄位 `editedAt`、`deletedAt` |
+| PATCH | `/api/tasks/tasks/:id` | 部分更新 `{ title?, notes?, dueDate?, dueTime?, scheduledAt?, durationMinutes?, priority?, parentTaskId?, pinned?, excludeFromSummary?, listId?, done? }`;不收 `completedAt`;不可設定 `recurrenceRuleId`、`occurrenceDate`(`not_allowed`),重複實例不可單獨改 `listId`(`not_allowed`);垃圾桶內任務回 404;回傳的 task 含唯讀欄位 `editedAt`、`deletedAt` |
 | DELETE | `/api/tasks/tasks/:id` | 軟刪除(移至垃圾桶,checklist 與提醒保留);已在垃圾桶回 404;成功 204 |
 | GET | `/api/tasks/trash` | 列出垃圾桶裡的任務,依 `deletedAt` 降冪、再以 `id` 降冪排序 |
 | DELETE | `/api/tasks/trash` | 清空垃圾桶(永久硬刪所有垃圾桶任務,連同 checklist 與提醒);成功 200,回 `{ deleted: number }` |
@@ -28,10 +28,18 @@
 | POST | `/api/tasks/tasks/:id/recurrence` | 把任務變成重複規則的第一個實例,body `{ freq, interval, weekdays?, startDate, until? }`(`until` 早於第一個日期回 `before_start`);成功 201,回傳規則 |
 | GET | `/api/tasks/recurrence-rules` | 列出進行中的重複規則(`endedAt` 為 null,依 id 升冪) |
 | GET | `/api/tasks/recurrence-rules/:ruleId` | 規則欄位加 `checklist: string[]`(範本標題);已停止的規則照樣回傳 |
-| PATCH | `/api/tasks/recurrence-rules/:ruleId` | 部分更新規則參數與範本 `{ freq?, interval?, weekdays?, startDate?, until?, title?, notes?, priority?, excludeFromSummary?, checklist? }`(`until: null` = 改回永不結束);已停止的規則回 400 |
+| PATCH | `/api/tasks/recurrence-rules/:ruleId` | 部分更新規則參數與範本 `{ freq?, interval?, weekdays?, startDate?, until?, title?, notes?, priority?, excludeFromSummary?, listId?, checklist? }`(`until: null` = 改回永不結束);已停止的規則回 400 |
 | POST | `/api/tasks/recurrence-rules/:ruleId/stop` | 停止重複,冪等,沒有 body |
+| GET | `/api/tasks/lists` | 列出資料夾與自訂清單 `{ folders, lists, archived }`(`folders`、`lists` 依 `position`;`lists` 只含未歸檔;`archived` 依 `archivedAt` 新到舊) |
+| POST | `/api/tasks/lists` | 建立清單 `{ name, folderId? }`;成功 201 |
+| PATCH | `/api/tasks/lists/:id` | 更新清單 `{ name?, folderId?, archived? }` |
+| DELETE | `/api/tasks/lists/:id` | 刪除清單(停止規則、任務進垃圾桶、清除呈現設定、刪除清單);成功 204 |
+| PUT | `/api/tasks/lists/order` | 重新排序某層級的清單與資料夾 `{ folderId, items: [{ type, id }] }`;成功 204 |
+| POST | `/api/tasks/list-folders` | 建立清單資料夾 `{ name }`;成功 201 |
+| PATCH | `/api/tasks/list-folders/:id` | 重新命名資料夾 `{ name }` |
+| DELETE | `/api/tasks/list-folders/:id` | 刪除資料夾(內含清單移到最上層最後);成功 204 |
 | GET | `/api/tasks/list-views` | 列出存過的清單呈現設定 `[{ listKey, groupBy, sortBy, sortDirection, updatedAt }]`;沒存過的清單不在裡面,由前端套預設值 |
-| PUT | `/api/tasks/list-views/:listKey` | 整份替換某個清單的設定 `{ groupBy, sortBy, sortDirection }`(upsert,冪等);`listKey` 只能是 `today` / `next7` / `open` / `done` |
+| PUT | `/api/tasks/list-views/:listKey` | 整份替換某個清單的設定 `{ groupBy, sortBy, sortDirection }`(upsert,冪等);`listKey` 可以是 `today` / `next7` / `open` / `done` / `inbox` / `list:<正整數>` |
 | GET | `/api/tasks/habits` | 列出全部(依 `sortOrder`),每筆加 `paused`、`periodStart`、`progress { count, target, achieved }`、`streak`、`periodCounts`(本週期內有紀錄的日期與筆數,新的在前)、`totalLogs`(全期筆數) |
 | POST | `/api/tasks/habits` | 建立 `{ name, periodType, target?, excludeFromSummary? }`;成功 201 |
 | PATCH | `/api/tasks/habits/:habitId` | 部分更新 `{ name?, periodType?, target?, excludeFromSummary? }` |

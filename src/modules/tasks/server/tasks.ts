@@ -4,7 +4,7 @@ import { db } from '../db'
 import { task } from '../db/schema'
 import { BULK_MAX_LINES } from '../lib/bulk'
 import { NotFoundError, ValidationError } from './errors'
-import { fillInstances } from './recurrence'
+import { assertActiveList, fillInstances } from './recurrence'
 import { DUE_TIME_PATTERN, isCalendarDate, PRIORITY_VALUES } from './validation'
 
 // 錯誤類別搬到 errors.ts;保留從這裡 import 的既有路徑
@@ -24,6 +24,7 @@ export type CreateTaskInput = {
   parentTaskId?: number | null
   pinned?: boolean
   excludeFromSummary?: boolean
+  listId?: number | null
 }
 
 // key 不存在 = 不改;值為 null = 設成 null。
@@ -39,6 +40,7 @@ export type UpdateTaskPatch = {
   parentTaskId?: number | null
   pinned?: boolean
   excludeFromSummary?: boolean
+  listId?: number | null
   done?: boolean
 }
 
@@ -53,6 +55,7 @@ const UPDATABLE_KEYS = [
   'parentTaskId',
   'pinned',
   'excludeFromSummary',
+  'listId',
 ] as const
 
 function collectErrors(
@@ -138,26 +141,30 @@ export function listTasks(options: ListTasksOptions = {}): Task[] {
 export function createTask(input: CreateTaskInput): Task {
   assertValid(input, true)
 
-  const [created] = db
-    .insert(task)
-    .values({
-      title: input.title.trim(),
-      notes: input.notes ?? null,
-      dueDate: input.dueDate ?? null,
-      dueTime: input.dueTime ?? null,
-      scheduledAt: input.scheduledAt ?? null,
-      durationMinutes: input.durationMinutes ?? null,
-      priority: input.priority ?? 0,
-      completedAt: null,
-      createdAt: Math.floor(Date.now() / 1000),
-      parentTaskId: input.parentTaskId ?? null,
-      pinned: input.pinned ?? false,
-      excludeFromSummary: input.excludeFromSummary ?? false,
-    })
-    .returning()
-    .all()
+  return db.transaction((tx) => {
+    const listId = input.listId != null ? assertActiveList(tx, input.listId) : null
+    const [created] = tx
+      .insert(task)
+      .values({
+        title: input.title.trim(),
+        notes: input.notes ?? null,
+        dueDate: input.dueDate ?? null,
+        dueTime: input.dueTime ?? null,
+        scheduledAt: input.scheduledAt ?? null,
+        durationMinutes: input.durationMinutes ?? null,
+        priority: input.priority ?? 0,
+        completedAt: null,
+        createdAt: Math.floor(Date.now() / 1000),
+        parentTaskId: input.parentTaskId ?? null,
+        pinned: input.pinned ?? false,
+        excludeFromSummary: input.excludeFromSummary ?? false,
+        listId,
+      })
+      .returning()
+      .all()
 
-  return created
+    return created
+  })
 }
 
 // 批次貼上的上限,與 src/modules/tasks/lib/bulk.ts 的 BULK_MAX_LINES 同值:避免誤貼一整份文件
@@ -189,8 +196,22 @@ export function createTasks(inputs: CreateTaskInput[]): Task[] {
 
   // 同一批用同一個建立時間;順序靠 id 的遞增保住(排序的決勝鍵是 createdAt 再 id)
   const createdAt = Math.floor(Date.now() / 1000)
-  return db.transaction((tx) =>
-    inputs.map((input) => {
+  return db.transaction((tx) => {
+    const listFields: Record<string, string> = {}
+    inputs.forEach((input, index) => {
+      if (input.listId != null) {
+        try {
+          assertActiveList(tx, input.listId)
+        } catch {
+          listFields[`${index}.listId`] = 'invalid_value'
+        }
+      }
+    })
+    if (Object.keys(listFields).length > 0) {
+      throw new ValidationError(listFields)
+    }
+
+    return inputs.map((input) => {
       const [created] = tx
         .insert(task)
         .values({
@@ -206,12 +227,13 @@ export function createTasks(inputs: CreateTaskInput[]): Task[] {
           parentTaskId: input.parentTaskId ?? null,
           pinned: input.pinned ?? false,
           excludeFromSummary: input.excludeFromSummary ?? false,
+          listId: input.listId ?? null,
         })
         .returning()
         .all()
       return created
-    }),
-  )
+    })
+  })
 }
 
 export function updateTask(id: number, patch: UpdateTaskPatch): Task {
@@ -251,6 +273,12 @@ export function updateTask(id: number, patch: UpdateTaskPatch): Task {
       .all()
     if (!existing) {
       throw new NotFoundError(id)
+    }
+    if (existing.recurrenceRuleId !== null && patch.listId !== undefined) {
+      throw new ValidationError({ listId: 'not_allowed' })
+    }
+    if (patch.listId !== undefined && patch.listId !== null) {
+      assertActiveList(tx, patch.listId)
     }
 
     // 只收集真的會改變的欄位:重複勾完成保留原本的完成時間,整個 patch 沒變就不寫入

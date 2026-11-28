@@ -4,6 +4,7 @@ import type { Task } from './tasks'
 import { collapseRecurring, earliestIncomplete, filterTasks, parseView, VIEWS } from './views'
 
 const TODAY = '2026-09-18'
+const NO_ARCHIVED: ReadonlySet<number> = new Set()
 
 let nextId = 1
 
@@ -19,6 +20,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     pinned: false,
     recurrenceRuleId: null,
     occurrenceDate: null,
+    listId: null,
     ...overrides,
   }
 }
@@ -111,7 +113,7 @@ describe('filterTasks collapses before filtering by date', () => {
     const yesterday = instance(1, '2026-09-17')
     const today = instance(1, '2026-09-18')
 
-    const result = filterTasks([yesterday, today], 'today', TODAY)
+    const result = filterTasks([yesterday, today], 'today', TODAY, NO_ARCHIVED)
 
     assert.deepEqual(ids(result.tasks), [yesterday.id])
     assert.equal(result.overdueCounts.get(yesterday.id), undefined)
@@ -121,7 +123,7 @@ describe('filterTasks collapses before filtering by date', () => {
     const tasks = ['2026-09-18', '2026-09-19', '2026-09-20'].map((date) => instance(1, date))
 
     for (const view of ['today', 'next7', 'open'] as const) {
-      assert.deepEqual(ids(filterTasks(tasks, view, TODAY).tasks), [tasks[0].id], view)
+      assert.deepEqual(ids(filterTasks(tasks, view, TODAY, NO_ARCHIVED).tasks), [tasks[0].id], view)
     }
   })
 })
@@ -154,5 +156,61 @@ describe('trash view', () => {
 
   test('is the last entry of the category column', () => {
     assert.equal(VIEWS[VIEWS.length - 1].id, 'trash')
+  })
+})
+
+// 規格:docs/tasks/decisions.md §6i(含「實作前補定」那張表)
+describe('inbox and custom lists', () => {
+  const WORK = 1
+  const OLD = 2
+  const ARCHIVED: ReadonlySet<number> = new Set([OLD])
+
+  test('inbox is a valid view id', () => {
+    assert.equal(parseView('inbox'), 'inbox')
+  })
+
+  test('inbox shows incomplete tasks without a list', () => {
+    const inbox = makeTask()
+    const inboxDone = makeTask({ completedAt: 1 })
+    const work = makeTask({ listId: WORK })
+    const result = filterTasks([inbox, inboxDone, work], 'inbox', TODAY, NO_ARCHIVED)
+    assert.deepEqual(ids(result.tasks), [inbox.id])
+  })
+
+  test('a custom list shows its incomplete tasks, archived or not', () => {
+    const work = makeTask({ listId: WORK, dueDate: TODAY })
+    const workDone = makeTask({ listId: WORK, completedAt: 1 })
+    const old = makeTask({ listId: OLD })
+    const inbox = makeTask()
+    const all = [work, workDone, old, inbox]
+    assert.deepEqual(ids(filterTasks(all, { listId: WORK }, TODAY, ARCHIVED).tasks), [work.id])
+    assert.deepEqual(ids(filterTasks(all, { listId: OLD }, TODAY, ARCHIVED).tasks), [old.id])
+  })
+
+  test('smart views include every non-archived list and the inbox', () => {
+    const inbox = makeTask({ dueDate: TODAY })
+    const work = makeTask({ listId: WORK, dueDate: TODAY })
+    for (const view of ['today', 'next7', 'open'] as const) {
+      assert.deepEqual(ids(filterTasks([inbox, work], view, TODAY, ARCHIVED).tasks), [inbox.id, work.id], view)
+    }
+  })
+
+  test('tasks in archived lists are left out of today, next7, open and done', () => {
+    const kept = makeTask({ dueDate: TODAY })
+    const keptDone = makeTask({ completedAt: 1 })
+    const hidden = makeTask({ listId: OLD, dueDate: TODAY })
+    const hiddenDone = makeTask({ listId: OLD, completedAt: 1 })
+    const all = [kept, keptDone, hidden, hiddenDone]
+    for (const view of ['today', 'next7', 'open'] as const) {
+      assert.deepEqual(ids(filterTasks(all, view, TODAY, ARCHIVED).tasks), [kept.id], view)
+    }
+    assert.deepEqual(ids(filterTasks(all, 'done', TODAY, ARCHIVED).tasks), [keptDone.id])
+  })
+
+  test('a recurring rule is represented in its list by its earliest incomplete instance', () => {
+    const overdue = instance(7, '2026-09-16', { listId: WORK })
+    const next = instance(7, '2026-09-19', { listId: WORK })
+    const result = filterTasks([overdue, next], { listId: WORK }, TODAY, NO_ARCHIVED)
+    assert.deepEqual(ids(result.tasks), [overdue.id])
   })
 })

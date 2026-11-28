@@ -2,6 +2,27 @@ import { sql } from 'drizzle-orm'
 import { check, index, sqliteTable, integer, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 
+// 清單資料夾:只有一層,不能巢狀(decisions §6i)。position 與最上層的清單共用排序空間
+export const taskListFolder = sqliteTable('task_list_folder', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull(),
+  position: integer('position').notNull(),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+})
+
+// 自訂清單(decisions §6i)。沒有列出的「收集箱」不是資料表裡的一列,而是 task.listId IS NULL
+export const taskList = sqliteTable('task_list', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull(),
+  folderId: integer('folder_id').references(() => taskListFolder.id, { onDelete: 'set null' }),
+  position: integer('position').notNull(),
+  // Unix 秒;null = 未歸檔,有值 = 已歸檔
+  archivedAt: integer('archived_at'),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+})
+
 export const task = sqliteTable(
   'task',
   {
@@ -35,6 +56,8 @@ export const task = sqliteTable(
     excludeFromSummary: integer('exclude_from_summary', { mode: 'boolean' }).notNull().default(false),
     // Unix 秒;null = 未刪除,有值 = 在垃圾桶(decisions §6h)
     deletedAt: integer('deleted_at'),
+    // 可空外鍵;null = 收集箱;清單刪除時依 ON DELETE SET NULL 回到收集箱(decisions §6i)
+    listId: integer('list_id').references(() => taskList.id, { onDelete: 'set null' }),
   },
   // 同一規則同一天只有一個實例:補齊重跑或並發時靠它擋重複。NULL 彼此相異,一般任務不受影響
   (table) => [
@@ -112,6 +135,8 @@ export const taskRecurrenceRule = sqliteTable(
     generatedThrough: text('generated_through'),
     // Unix 秒;null = 仍在重複
     endedAt: integer('ended_at'),
+    // 可空外鍵;null = 收集箱;清單刪除時依 ON DELETE SET NULL 清除(decisions §6i)
+    listId: integer('list_id').references(() => taskList.id, { onDelete: 'set null' }),
     // Unix 秒;沒有 schema 預設值,由 src/modules/tasks/server/ 填入(同 task.createdAt)
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),

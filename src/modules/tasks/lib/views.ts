@@ -2,14 +2,17 @@ import { addDays } from './date'
 import type { Task } from './tasks'
 
 // habits、reminders、trash 不是一般任務清單的查詢條件:中欄與右欄各有對應元件
-export type ViewId = 'today' | 'next7' | 'open' | 'done' | 'habits' | 'reminders' | 'trash'
+export type ViewId = 'today' | 'next7' | 'open' | 'done' | 'inbox' | 'habits' | 'reminders' | 'trash'
 
-// 順序即分類欄的顯示順序(reminders 與 trash 在左欄底部,trash 在最後)
+export type TaskScope = ViewId | { listId: number }
+
+// 順序即分類欄的顯示順序(inbox 在智慧檢視之後;reminders 與 trash 在左欄底部,trash 在最後)
 export const VIEWS: { id: ViewId; label: string }[] = [
   { id: 'today', label: '今天' },
   { id: 'next7', label: '未來 7 天' },
   { id: 'open', label: '全部未完成' },
   { id: 'done', label: '已完成' },
+  { id: 'inbox', label: '收集箱' },
   { id: 'habits', label: '習慣' },
   { id: 'reminders', label: '提醒' },
   { id: 'trash', label: '垃圾桶' },
@@ -103,28 +106,49 @@ export function collapseRecurring(tasks: Task[], today: string): CollapsedView {
 // 先收合、後日期篩選:所有視圖共用同一個代表,代表不隨視圖而變。
 // 現有視圖的日期條件只有上限,兩種順序結果相同;有下限的視圖(某一天、「明天」)出現時,
 // 先篩選會在 9/17 未完成時把 9/18 選為代表(docs/tasks/decisions.md §6a)
-export function filterTasks(tasks: Task[], view: ViewId, today: string): CollapsedView {
+export function filterTasks(
+  tasks: Task[],
+  scope: TaskScope,
+  today: string,
+  archivedListIds: ReadonlySet<number>,
+): CollapsedView {
   const { tasks: collapsed, overdueCounts } = collapseRecurring(tasks, today)
-  return { tasks: filterByView(collapsed, view, today), overdueCounts }
+  return { tasks: filterByScope(collapsed, scope, today, archivedListIds), overdueCounts }
 }
 
-function filterByView(tasks: Task[], view: ViewId, today: string): Task[] {
-  switch (view) {
+function filterByScope(
+  tasks: Task[],
+  scope: TaskScope,
+  today: string,
+  archivedListIds: ReadonlySet<number>,
+): Task[] {
+  if (typeof scope === 'object') {
+    return tasks.filter((task) => task.completedAt === null && task.listId === scope.listId)
+  }
+
+  if (scope === 'inbox') {
+    return tasks.filter((task) => task.completedAt === null && task.listId === null)
+  }
+
+  // 歸檔清單裡的任務不出現在今天、未來 7 天、全部未完成、已完成(decisions §6i)
+  const active = tasks.filter((task) => task.listId === null || !archivedListIds.has(task.listId))
+
+  switch (scope) {
     // 逾期的要留在今天,所以是 <= 而不是 ===
     case 'today':
-      return tasks.filter(
+      return active.filter(
         (task) => task.completedAt === null && task.dueDate !== null && task.dueDate <= today,
       )
     case 'next7': {
       const until = addDays(today, 6)
-      return tasks.filter(
+      return active.filter(
         (task) => task.completedAt === null && task.dueDate !== null && task.dueDate <= until,
       )
     }
     case 'open':
-      return tasks.filter((task) => task.completedAt === null)
+      return active.filter((task) => task.completedAt === null)
     case 'done':
-      return tasks.filter((task) => task.completedAt !== null)
+      return active.filter((task) => task.completedAt !== null)
     // 習慣、提醒、垃圾桶視圖不走一般任務清單篩選;回空陣列
     case 'habits':
     case 'reminders':

@@ -3,6 +3,7 @@ import { describe, test } from 'node:test'
 import {
   arrangeTasks,
   defaultSettings,
+  isListKey,
   settingsFor,
   type Section,
   type ViewSettings,
@@ -27,6 +28,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     pinned: false,
     recurrenceRuleId: null,
     occurrenceDate: null,
+    listId: null,
     ...overrides,
   }
 }
@@ -216,5 +218,25 @@ describe('settingsFor', () => {
     assert.equal(defaultSettings('today').groupBy, 'date')
     assert.equal(defaultSettings('next7').groupBy, 'date')
     assert.equal(defaultSettings('open').groupBy, 'none')
+  })
+})
+
+// 規格:docs/tasks/decisions.md §6i「清單的分組排序設定」
+describe('list keys for the inbox and custom lists', () => {
+  test('inbox and list:<positive integer> are list keys', () => {
+    assert.equal(isListKey('inbox'), true)
+    assert.equal(isListKey('list:12'), true)
+    for (const bad of ['list:', 'list:0', 'list:-1', 'list:1.5', 'list:abc', 'list:012', 'lists:1', 'habits']) {
+      assert.equal(isListKey(bad), false, bad)
+    }
+  })
+
+  test('without stored settings they use the base defaults: no grouping, by creation', () => {
+    const base = { groupBy: 'none', sortBy: 'created', sortDirection: 'asc' }
+    assert.deepEqual(settingsFor([], 'inbox'), base)
+    assert.deepEqual(settingsFor([], 'list:12'), base)
+    const stored = [{ listKey: 'list:12', groupBy: 'priority', sortBy: 'title', sortDirection: 'desc' } as const]
+    assert.deepEqual(settingsFor(stored, 'list:12'), { groupBy: 'priority', sortBy: 'title', sortDirection: 'desc' })
+    assert.deepEqual(settingsFor(stored, 'list:13'), base)
   })
 })
