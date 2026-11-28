@@ -1,5 +1,15 @@
 'use client'
 
+import {
+  DndContext,
+  DragOverlay,
+  pointerWithin,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+  type DragOverEvent,
+  type DragStartEvent,
+} from '@dnd-kit/core'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
@@ -9,6 +19,12 @@ import HabitDetail from './HabitDetail'
 import HabitList from './HabitList'
 import RemindersView from './RemindersView'
 import ResizeHandle from './ResizeHandle'
+import {
+  GuardedPointerSensor,
+  GuardedTouchSensor,
+  type ActiveDrag,
+  type SidebarDropTargetData,
+} from './sidebarDnd'
 import TaskDetail from './TaskDetail'
 import TaskList from './TaskList'
 import TrashDetail from './TrashDetail'
@@ -42,9 +58,17 @@ import {
   resolveSelection,
   selectionListKey,
   sidebarCounts,
+  sidebarTree,
   type ListsResponse,
   type Selection,
 } from '@/modules/tasks/lib/lists'
+import {
+  planSidebarDrop,
+  planTaskDrop,
+  type SidebarDropPlan,
+  type SidebarDropTarget,
+  type SidebarItemRef,
+} from '@/modules/tasks/lib/sidebarDrop'
 import { countOf, stepCounts, type HabitItem, type HabitPatch, type PeriodCount } from '@/modules/tasks/lib/habitView'
 import {
   arrangeTasks,
@@ -215,6 +239,7 @@ export default function ThreeColumnLayout() {
   // 有焦點的元素被停用時瀏覽器會把焦點移到 body;停用也會吞掉寫入期間的點擊。
   // 例:標題編輯中直接點中欄勾選框,失焦觸發的儲存先排進去,勾選排在它後面,兩個都會執行
   const queueRef = useRef<Promise<unknown>>(Promise.resolve())
+  const pendingWritesRef = useRef(0)
   // 任務消失後要把焦點放回來的容器(清單空了的落點);tabIndex={-1} 見下方
   const tasksColumnRef = useRef<HTMLElement>(null)
   // 規則寫入(修改、停止)會刪掉今天之後未完成的實例並重生成新 id(R1 的邊界),
@@ -736,7 +761,10 @@ export default function ThreeColumnLayout() {
   }, [loading, replaceParams, ruleWritePending, selectedId, selectedTask, tasks, trashLoading, view])
 
   const enqueue = useCallback(<T,>(job: () => Promise<T>): Promise<T> => {
-    const next = queueRef.current.then(job)
+    pendingWritesRef.current += 1
+    const next = queueRef.current.then(job).finally(() => {
+      pendingWritesRef.current -= 1
+    })
     // 佇列本身不能因為某個動作失敗就斷掉
     queueRef.current = next.catch(() => undefined)
     return next
@@ -749,11 +777,16 @@ export default function ThreeColumnLayout() {
   const mutate = useCallback(
     (
       requests: (() => Promise<Response>) | (() => Promise<Response>)[],
-      options?: { includeTrash?: boolean; errorMessage?: (failure: ApiError) => string | null },
+      options?: {
+        includeTrash?: boolean
+        includeLists?: boolean
+        errorMessage?: (failure: ApiError) => string | null
+      },
     ): Promise<ApiError | null> => {
       const list = Array.isArray(requests) ? requests : [requests]
       const formatError = options?.errorMessage ?? toGeneralMessage
       const includeTrash = options?.includeTrash ?? false
+      const includeLists = options?.includeLists ?? false
       // 在呼叫當下(事件處理中)同步記錄焦點,不等 job 開始才讀:
       // 例如確認刪除時確認鈕進入 pending 而 disabled,那次提交早於 job,焦點已經掉到 body
       const focus = captureFocus(tasksColumnRef.current)
@@ -764,17 +797,23 @@ export default function ThreeColumnLayout() {
             if (!response.ok) {
               const failure = await readApiError(response)
               if (index > 0) {
-                await (includeTrash ? Promise.all([refetch(), refetchTrash()]) : refetch())
+                await Promise.all([
+                  refetch(),
+                  includeTrash ? refetchTrash() : Promise.resolve(null),
+                  includeLists ? refetchLists() : Promise.resolve(null),
+                ])
               }
               setError(formatError(failure))
               return failure
             }
           }
 
-          const [refetchFailure, trashFailure] = includeTrash
-            ? await Promise.all([refetch(), refetchTrash()])
-            : [await refetch(), null]
-          const failure = refetchFailure ?? trashFailure
+          const [refetchFailure, trashFailure, listsFailure] = await Promise.all([
+            refetch(),
+            includeTrash ? refetchTrash() : Promise.resolve(null),
+            includeLists ? refetchLists() : Promise.resolve(null),
+          ])
+          const failure = refetchFailure ?? trashFailure ?? listsFailure
           setError(failure === null ? null : formatError(failure))
           // 失敗時任務與焦點都不動
           if (failure === null && focus !== null && tasksColumnRef.current !== null) {
@@ -787,7 +826,7 @@ export default function ThreeColumnLayout() {
         }
       })
     },
-    [enqueue, refetch, refetchTrash],
+    [enqueue, refetch, refetchLists, refetchTrash],
   )
 
   const handleCreate = useCallback(
@@ -1141,9 +1180,73 @@ export default function ThreeColumnLayout() {
   const handleMoveTask = useCallback(
     (target: Task, listId: number | null) =>
       target.recurrenceRuleId !== null
-        ? handleUpdateRule(target.recurrenceRuleId, { listId })
-        : handleUpdate(target.id, { listId }),
-    [handleUpdate, handleUpdateRule],
+        ? mutate(
+            () =>
+              fetch(`/api/tasks/recurrence-rules/${target.recurrenceRuleId}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ listId }),
+              }),
+            { includeLists: true },
+          )
+        : mutate(
+            () =>
+              fetch(`/api/tasks/tasks/${target.id}`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ listId }),
+              }),
+            { includeLists: true },
+          ),
+    [mutate],
+  )
+
+  const handleReorderSidebar = useCallback(
+    (plan: SidebarDropPlan): Promise<ApiError | null> =>
+      enqueue(async () => {
+        try {
+          if (plan.folderChange !== null) {
+            const patchRes = await fetch(`/api/tasks/lists/${plan.folderChange.listId}`, {
+              method: 'PATCH',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ folderId: plan.folderChange.folderId }),
+            })
+            if (!patchRes.ok) {
+              const failure = await readApiError(patchRes)
+              await refetchLists()
+              setError(failure.kind === 'general' ? listMessage(failure.code) : null)
+              return failure
+            }
+          }
+
+          const orderRes = await fetch('/api/tasks/lists/order', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(plan.order),
+          })
+          if (!orderRes.ok) {
+            const failure = await readApiError(orderRes)
+            await refetchLists()
+            setError(failure.kind === 'general' ? listMessage(failure.code) : null)
+            return failure
+          }
+
+          const refetchFailure = await refetchLists()
+          setError(
+            refetchFailure === null
+              ? null
+              : refetchFailure.kind === 'general'
+                ? listMessage(refetchFailure.code)
+                : null,
+          )
+          return refetchFailure
+        } catch {
+          await refetchLists().catch(() => undefined)
+          setError(generalMessage('NETWORK'))
+          return NETWORK_ERROR
+        }
+      }),
+    [enqueue, refetchLists],
   )
 
   const mutateLists = useCallback(
@@ -1363,6 +1466,172 @@ export default function ThreeColumnLayout() {
     </button>
   )
 
+  const [activeDrag, setActiveDrag] = useState<ActiveDrag | null>(null)
+  const [overId, setOverId] = useState<string | null>(null)
+  const [tempExpandedFolderIds, setTempExpandedFolderIds] = useState<ReadonlySet<number>>(new Set())
+  const autoExpandTimerRef = useRef<{ folderId: number; timer: ReturnType<typeof setTimeout> } | null>(
+    null,
+  )
+  const expandFolderRef = useRef<((folderId: number) => void) | null>(null)
+
+  const sensors = useSensors(
+    useSensor(GuardedPointerSensor, {
+      activationConstraint: { distance: 5 },
+      isBlocked: () => pendingWritesRef.current > 0,
+    }),
+    useSensor(GuardedTouchSensor, {
+      activationConstraint: { delay: 250, tolerance: 5 },
+      isBlocked: () => pendingWritesRef.current > 0,
+    }),
+  )
+
+  const clearAutoExpandTimer = useCallback(() => {
+    if (autoExpandTimerRef.current !== null) {
+      clearTimeout(autoExpandTimerRef.current.timer)
+      autoExpandTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => () => clearAutoExpandTimer(), [clearAutoExpandTimer])
+
+  const resetDragState = useCallback(() => {
+    clearAutoExpandTimer()
+    setActiveDrag(null)
+    setOverId(null)
+    setTempExpandedFolderIds(new Set())
+  }, [clearAutoExpandTimer])
+
+  const handleDragStart = useCallback((event: DragStartEvent) => {
+    const data = event.active.data.current as ActiveDrag | undefined
+    if (data !== undefined) {
+      setActiveDrag(data)
+    }
+  }, [])
+
+  const handleDragOver = useCallback(
+    (event: DragOverEvent) => {
+      const { over } = event
+      setOverId(over ? String(over.id) : null)
+      const overData = over?.data.current as SidebarDropTargetData | undefined
+      if (activeDrag?.kind === 'sidebar-list' && overData?.kind === 'sidebar-folder') {
+        const folderId = overData.folder.id
+        if (autoExpandTimerRef.current?.folderId !== folderId) {
+          clearAutoExpandTimer()
+          const timer = setTimeout(() => {
+            setTempExpandedFolderIds((prev) => {
+              if (prev.has(folderId)) {
+                return prev
+              }
+              const next = new Set(prev)
+              next.add(folderId)
+              return next
+            })
+          }, 500)
+          autoExpandTimerRef.current = { folderId, timer }
+        }
+      } else {
+        clearAutoExpandTimer()
+      }
+    },
+    [activeDrag, clearAutoExpandTimer],
+  )
+
+  const handleDragCancel = useCallback(() => {
+    resetDragState()
+  }, [resetDragState])
+
+  const handleDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      const currentDrag = activeDrag
+      const { over } = event
+      resetDragState()
+
+      if (currentDrag === null || over === null) {
+        return
+      }
+
+      const overData = over.data.current as SidebarDropTargetData | undefined
+      if (overData === undefined) {
+        return
+      }
+
+      if (currentDrag.kind === 'task') {
+        const target =
+          overData.kind === 'inbox'
+            ? { listId: null }
+            : overData.kind === 'sidebar-list'
+              ? { listId: overData.list.id }
+              : null
+        if (target === null) {
+          return
+        }
+        const plan = planTaskDrop(currentDrag.task, target, lists)
+        if (plan !== null) {
+          void handleMoveTask(currentDrag.task, plan.listId)
+        }
+        return
+      }
+
+      const tree = sidebarTree(lists)
+      const activeRef: SidebarItemRef =
+        currentDrag.kind === 'sidebar-list'
+          ? { type: 'list', id: currentDrag.list.id }
+          : { type: 'folder', id: currentDrag.folder.id }
+
+      let target: SidebarDropTarget | null = null
+      if (overData.kind === 'sidebar-folder') {
+        if (currentDrag.kind === 'sidebar-folder') {
+          const index = tree.findIndex(
+            (node) => node.type === 'folder' && node.folder.id === overData.folder.id,
+          )
+          if (index !== -1) {
+            target = { folderId: null, index }
+          }
+        } else {
+          target = { folderId: overData.folder.id, index: Number.MAX_SAFE_INTEGER }
+        }
+      } else if (overData.kind === 'folder-end') {
+        target = { folderId: overData.folderId, index: Number.MAX_SAFE_INTEGER }
+      } else if (overData.kind === 'top-level-end') {
+        target = { folderId: null, index: Number.MAX_SAFE_INTEGER }
+      } else if (overData.kind === 'sidebar-list') {
+        const overList = overData.list
+        if (overList.archivedAt === null) {
+          if (overList.folderId === null) {
+            const index = tree.findIndex(
+              (node) => node.type === 'list' && node.list.id === overList.id,
+            )
+            if (index !== -1) {
+              target = { folderId: null, index }
+            }
+          } else {
+            const folderNode = tree.find(
+              (node) => node.type === 'folder' && node.folder.id === overList.folderId,
+            )
+            if (folderNode !== undefined && folderNode.type === 'folder') {
+              const index = folderNode.lists.findIndex((item) => item.id === overList.id)
+              if (index !== -1) {
+                target = { folderId: overList.folderId, index }
+              }
+            }
+          }
+        }
+      }
+
+      if (target === null) {
+        return
+      }
+      const plan = planSidebarDrop(tree, activeRef, target)
+      if (plan !== null) {
+        if (currentDrag.kind === 'sidebar-list' && plan.order.folderId !== null) {
+          expandFolderRef.current?.(plan.order.folderId)
+        }
+        void handleReorderSidebar(plan)
+      }
+    },
+    [activeDrag, handleMoveTask, handleReorderSidebar, lists, resetDragState],
+  )
+
   const layoutStyle = {
     '--left-width': `${effective.leftWidth}px`,
     '--right-width': `${effective.rightWidth}px`,
@@ -1371,56 +1640,68 @@ export default function ThreeColumnLayout() {
 
   return (
     <div ref={layoutRef} className={styles.layout} style={layoutStyle}>
-      {!effective.leftCollapsed && (
-        <>
-          <section className={`${styles.column} ${styles.categories}`}>
-            <CategoryColumn
-              selection={selection}
-              onSelect={handleSelectSelection}
-              lists={lists}
-              counts={sidebarCountMap}
-              tasks={tasks}
-              activeRuleIds={activeRuleIds}
-              today={today}
-              onCreateList={handleCreateList}
-              onUpdateList={handleUpdateList}
-              onDeleteList={handleDeleteList}
-              onCreateFolder={handleCreateFolder}
-              onUpdateFolder={handleUpdateFolder}
-              onDeleteFolder={handleDeleteFolder}
-            />
-          </section>
-          <div className={styles.handleAnchor}>
-            <ResizeHandle
-              side="left"
-              ariaLabel="調整左欄寬度"
-              onResizeStart={handleResizeStart}
-              onResizeMove={handleResizeMove}
-              onResizeEnd={handleResizeEnd}
-            />
-          </div>
-        </>
-      )}
-
-      {/* tabIndex={-1}:不進 Tab 順序,只讓程式在任務消失、清單空了時把焦點放過來 */}
-      <section
-        ref={tasksColumnRef}
-        tabIndex={-1}
-        aria-label={
-          view === 'habits'
-            ? '習慣清單'
-            : view === 'reminders'
-              ? '提醒'
-              : view === 'trash'
-                ? '垃圾桶'
-                : '任務清單'
-        }
-        className={
-          effective.rightCollapsed || view === 'reminders'
-            ? `${styles.column} ${styles.tasks} ${styles.tasksNoRightBorder}`
-            : `${styles.column} ${styles.tasks}`
-        }
+      <DndContext
+        sensors={sensors}
+        collisionDetection={pointerWithin}
+        onDragStart={handleDragStart}
+        onDragOver={handleDragOver}
+        onDragEnd={handleDragEnd}
+        onDragCancel={handleDragCancel}
       >
+        {!effective.leftCollapsed && (
+          <>
+            <section className={`${styles.column} ${styles.categories}`}>
+              <CategoryColumn
+                selection={selection}
+                onSelect={handleSelectSelection}
+                lists={lists}
+                counts={sidebarCountMap}
+                tasks={tasks}
+                activeRuleIds={activeRuleIds}
+                today={today}
+                activeDrag={activeDrag}
+                overId={overId}
+                tempExpandedFolderIds={tempExpandedFolderIds}
+                expandFolderRef={expandFolderRef}
+                onCreateList={handleCreateList}
+                onUpdateList={handleUpdateList}
+                onDeleteList={handleDeleteList}
+                onCreateFolder={handleCreateFolder}
+                onUpdateFolder={handleUpdateFolder}
+                onDeleteFolder={handleDeleteFolder}
+              />
+            </section>
+            <div className={styles.handleAnchor}>
+              <ResizeHandle
+                side="left"
+                ariaLabel="調整左欄寬度"
+                onResizeStart={handleResizeStart}
+                onResizeMove={handleResizeMove}
+                onResizeEnd={handleResizeEnd}
+              />
+            </div>
+          </>
+        )}
+
+        {/* tabIndex={-1}:不進 Tab 順序,只讓程式在任務消失、清單空了時把焦點放過來 */}
+        <section
+          ref={tasksColumnRef}
+          tabIndex={-1}
+          aria-label={
+            view === 'habits'
+              ? '習慣清單'
+              : view === 'reminders'
+                ? '提醒'
+                : view === 'trash'
+                  ? '垃圾桶'
+                  : '任務清單'
+          }
+          className={
+            effective.rightCollapsed || view === 'reminders'
+              ? `${styles.column} ${styles.tasks} ${styles.tasksNoRightBorder}`
+              : `${styles.column} ${styles.tasks}`
+          }
+        >
         {view === 'reminders' ? (
           <RemindersView
             settings={notificationSettings}
@@ -1494,6 +1775,19 @@ export default function ThreeColumnLayout() {
           />
         )}
       </section>
+
+      <DragOverlay>
+        {activeDrag !== null && (
+          <div className={styles.dragOverlay}>
+            {activeDrag.kind === 'task'
+              ? activeDrag.task.title
+              : activeDrag.kind === 'sidebar-list'
+                ? activeDrag.list.name
+                : activeDrag.folder.name}
+          </div>
+        )}
+      </DragOverlay>
+      </DndContext>
 
       {!effective.rightCollapsed && view !== 'reminders' && (
         <div className={styles.handleAnchor}>

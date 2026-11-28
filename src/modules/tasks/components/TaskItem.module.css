@@ -125,3 +125,11 @@
   color: var(--color-row-done-text);
   text-decoration: line-through;
 }
+
+.draggable {
+  touch-action: pan-y;
+}
+
+.dragging {
+  opacity: 0.4;
+}

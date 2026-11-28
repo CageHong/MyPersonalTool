@@ -1,6 +1,8 @@
+import { useDraggable } from '@dnd-kit/core'
 import type { MouseEvent, TransitionEvent } from 'react'
 import Checkbox from './Checkbox'
 import RepeatIcon from './RepeatIcon'
+import { taskDragId } from './sidebarDnd'
 import { formatListDate, formatListDay, isOverdue } from '@/modules/tasks/lib/date'
 import { priorityLevel, type Task } from '@/modules/tasks/lib/tasks'
 import type { ApiError } from '@/modules/tasks/lib/errors'
@@ -35,6 +37,13 @@ export default function TaskItem({
   const exiting = motion === 'exiting'
   const completed = task.completedAt !== null
   const level = priorityLevel(task.priority)
+  const canDrag =
+    !exiting && !readOnly && !(task.recurrenceRuleId !== null && task.completedAt !== null)
+  const { setNodeRef, listeners, isDragging } = useDraggable({
+    id: taskDragId(task.id),
+    disabled: !canDrag,
+    data: { kind: 'task', task },
+  })
 
   function handleSelect() {
     onSelect(task.id)
@@ -59,6 +68,12 @@ export default function TaskItem({
   if (motion !== undefined) {
     classNames.push(styles[motion])
   }
+  if (canDrag) {
+    classNames.push(styles.draggable)
+  }
+  if (isDragging) {
+    classNames.push(styles.dragging)
+  }
 
   // 高度收到 0 才算退場結束;其他屬性與子元素的 transition 不算
   function handleTransitionEnd(event: TransitionEvent<HTMLLIElement>) {
@@ -73,6 +88,7 @@ export default function TaskItem({
     // 退場列不帶 data-task-id:遞補的計算看不到它,焦點不會被移到它身上;
     // inert 讓它整列不可聚焦、不可點,原本在它裡面的焦點會掉到 body,再由遞補規則接手
     <li
+      ref={canDrag ? setNodeRef : undefined}
       className={classNames.join(' ')}
       onClick={handleSelect}
       aria-current={selected}
@@ -82,6 +98,7 @@ export default function TaskItem({
       aria-hidden={exiting || undefined}
       onTransitionEnd={exiting ? handleTransitionEnd : undefined}
       onContextMenu={!exiting && onContextMenu ? (event) => onContextMenu(task, event) : undefined}
+      {...(canDrag ? listeners : undefined)}
     >
       <div className={styles.main}>
         {/* 任務列的優先級只靠顏色:未勾選時的框線色。文字標籤在右欄與新增列,

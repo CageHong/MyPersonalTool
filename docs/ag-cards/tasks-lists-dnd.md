@@ -91,7 +91,23 @@
 
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
+  - `src/modules/tasks/lib/sidebarDrop.ts`(新增):實作 `planSidebarDrop` 與 `planTaskDrop` 純函式,處理同層排序、跨層進出資料夾、資料夾限最上層、已歸檔清單擋掉、任務與重複規則移清單計算。
+  - `src/modules/tasks/components/sidebarDnd.ts`(新增):實作 `GuardedPointerSensor`(遇 `touch` 不啟動,寫入排隊中擋啟動)、`GuardedTouchSensor`(延遲 250ms、容差 5px,寫入排隊中擋啟動)與拖放 ID／資料型別。
+  - `src/modules/tasks/components/ThreeColumnLayout.tsx`:以單一 `<DndContext>` 包住左欄與中欄(不含右欄)並加 `<DragOverlay>`;加入 `pendingWritesRef`、`handleReorderSidebar`(同層送 `PUT /api/tasks/lists/order`,跨層依序送 `PATCH /api/tasks/lists/[id]` 與 `PUT /api/tasks/lists/order`,任一步失敗即停下重抓顯示錯誤)、`handleMoveTask` 重抓 `lists`、以及收合資料夾 500ms 暫時展開計時器與放下/取消清理。
+  - `src/modules/tasks/components/ThreeColumnLayout.module.css`:新增 `.dragOverlay` 樣式。
+  - `src/modules/tasks/components/CategoryColumn.tsx` + `.module.css`:收集箱接 `useDroppable`;未歸檔清單與資料夾標題接 `useSortable`(已歸檔清單不掛拖放);展開資料夾與最上層尾端提供放置區;接得住的目標顯示 `.dropEligible`/`.dropOver` 樣式,接不住的不變;拖入資料夾時保留展開並寫入 `localStorage`。
+  - `src/modules/tasks/components/TaskItem.tsx` + `.module.css`:非唯讀且非已完成重複實例的任務列掛 `useDraggable`(不設 `KeyboardSensor`,不改寫原有焦點結構)。
+  - `src/app/globals.css`:新增語意層變數 `--color-nav-drop-bg`、`--color-nav-drop-border`、`--color-task-dragging-bg`(指向既有色票)。
+  - `docs/tasks/ui/lists.md`:補上左欄拖曳排序、跨資料夾移動與任務拖到左欄的規則與實作說明。
 - 沒做什麼、為什麼:
+  - 沒有在瀏覽器實際滑鼠／觸控拖曳操作:沙盒環境未安裝 Playwright,且沙盒網路限制擋住對 `localhost` 的連線(`curl` 回 000),因此無法於本機執行互動式瀏覽器實測,待主線／使用者在瀏覽器驗證。
 - 每個完成條件怎麼驗證的:
+  - `npx next typegen && npx tsc --noEmit && npm run lint && npm test` 全過(785 項測試全數通過,含 `src/modules/tasks/lib/sidebarDrop.test.ts` 13 項規格測試)。
+  - `PERSONAL_TOOLS_DATA_DIR=/tmp/pt-dnd-test npx next dev -p 3199` 啟動成功(`Ready in 174ms`),但因無 Playwright 且沙盒擋 localhost 連線,互動拖曳情境(重排、跨資料夾、500ms 展開、已歸檔/重複實例限制、點擊選取、重整保留順序)未能在無頭瀏覽器實測。
+  - `docs/tasks/ui/lists.md` 已更新並對齊實作。
 - 最可能出錯的地方:
+  - **拖曳任務時阻止左欄 `SortableContext` 位移**:`CategoryColumn` 依據 `activeDrag?.kind === 'task'` 將傳給 `SortableContext` 的 `items` 設為 `[]`,且 `SortableListRow` / `SortableFolderGroup` 在 `isDraggingTask` 時不套用 `transform` 與 `transition`;這樣清單列只作為 `droppable` 接收目標而不會產生排序位移動畫。
+  - **右欄 checklist `DndContext` 隔離**:`<DndContext>` 只包住 `ThreeColumnLayout` 裡的左欄與中欄,右欄(`<section>` 含 `TaskDetail` / `TaskChecklist`)留在 `<DndContext>` 外面,兩者事件互不干擾。
+  - **感應器與點選衝突**:`useDraggable` / `useSortable` 的 `listeners` 綁在整列上而不加 `attributes`(避免嵌套互動角色與多餘 Tab 停駐點);滑鼠移動 5px 以內仍由內部 `<button>` 正常觸發點擊選取。這部分在真實瀏覽器與觸控裝置上需重點實測。
 - 疑問:
+  - 無(已於實作前與主線確認完畢)。

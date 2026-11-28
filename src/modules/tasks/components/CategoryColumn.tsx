@@ -1,7 +1,25 @@
-import { useEffect, useRef, useState, type MouseEvent } from 'react'
+import { useDroppable } from '@dnd-kit/core'
+import { SortableContext, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
+import { CSS } from '@dnd-kit/utilities'
+import {
+  useEffect,
+  useRef,
+  useState,
+  type MouseEvent,
+  type MutableRefObject,
+  type ReactNode,
+} from 'react'
 import ConfirmDialog from './ConfirmDialog'
 import ListManageMenu, { type ManageTarget } from './ListManageMenu'
 import ListNameDialog from './ListNameDialog'
+import {
+  DROP_INBOX_ID,
+  DROP_TOP_LEVEL_END_ID,
+  folderEndDropId,
+  sidebarFolderId,
+  sidebarListId,
+  type ActiveDrag,
+} from './sidebarDnd'
 import { formatLongDate } from '@/modules/tasks/lib/date'
 import type { ApiError } from '@/modules/tasks/lib/errors'
 import {
@@ -9,10 +27,12 @@ import {
   parseStoredListsCollapse,
   sidebarTree,
   trashCountOnDeleteList,
+  type ListFolder,
   type ListsResponse,
   type Selection,
   type TaskList,
 } from '@/modules/tasks/lib/lists'
+import { planTaskDrop } from '@/modules/tasks/lib/sidebarDrop'
 import type { Task } from '@/modules/tasks/lib/tasks'
 import type { ViewId } from '@/modules/tasks/lib/views'
 import styles from './CategoryColumn.module.css'
@@ -44,6 +64,10 @@ type Props = {
   tasks: Task[]
   activeRuleIds: ReadonlySet<number>
   today: string
+  activeDrag: ActiveDrag | null
+  overId: string | null
+  tempExpandedFolderIds: ReadonlySet<number>
+  expandFolderRef: MutableRefObject<((folderId: number) => void) | null>
   onCreateList: (name: string) => Promise<ApiError | null>
   onUpdateList: (
     id: number,
@@ -55,6 +79,218 @@ type Props = {
   onDeleteFolder: (id: number) => Promise<ApiError | null>
 }
 
+function InboxDroppableButton({
+  current,
+  count,
+  eligible,
+  isHovered,
+  onSelect,
+}: {
+  current: boolean
+  count: number | undefined
+  eligible: boolean
+  isHovered: boolean
+  onSelect: () => void
+}) {
+  const { setNodeRef } = useDroppable({
+    id: DROP_INBOX_ID,
+    data: { kind: 'inbox' },
+  })
+  const classes = [
+    styles.view,
+    current ? styles.current : '',
+    eligible ? styles.dropEligible : '',
+    eligible && isHovered ? styles.dropOver : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  return (
+    <button
+      ref={setNodeRef}
+      type="button"
+      className={classes}
+      onClick={onSelect}
+      aria-current={current}
+    >
+      <span className={styles.rowLabel}>收集箱</span>
+      {count !== undefined && <span className={styles.count}>{count}</span>}
+    </button>
+  )
+}
+
+function SortableListRow({
+  list,
+  indented,
+  current,
+  count,
+  isDraggingTask,
+  eligible,
+  isHovered,
+  onSelect,
+  onContextMenu,
+  onOpenManage,
+}: {
+  list: TaskList
+  indented: boolean
+  current: boolean
+  count: number | undefined
+  isDraggingTask: boolean
+  eligible: boolean
+  isHovered: boolean
+  onSelect: () => void
+  onContextMenu: (event: MouseEvent) => void
+  onOpenManage: (button: HTMLButtonElement) => void
+}) {
+  const id = sidebarListId(list.id)
+  const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({
+    id,
+    data: { kind: 'sidebar-list', list },
+  })
+
+  const rowClasses = [
+    styles.itemRow,
+    styles.draggableRow,
+    indented ? styles.indented : '',
+    current ? styles.current : '',
+    isDragging ? styles.dragging : '',
+    eligible && !isDragging ? styles.dropEligible : '',
+    eligible && isHovered && !isDragging ? styles.dropOver : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  const style = isDraggingTask
+    ? undefined
+    : {
+        transform: CSS.Transform.toString(transform),
+        transition,
+      }
+
+  return (
+    <div
+      ref={setNodeRef}
+      style={style}
+      className={rowClasses}
+      onContextMenu={onContextMenu}
+      {...listeners}
+    >
+      <button type="button" className={styles.rowButton} onClick={onSelect} aria-current={current}>
+        <span className={styles.rowLabel}>{list.name}</span>
+        {count !== undefined && <span className={styles.count}>{count}</span>}
+      </button>
+      <button
+        type="button"
+        className={styles.moreButton}
+        aria-label={`管理清單「${list.name}」`}
+        onClick={(event) => onOpenManage(event.currentTarget)}
+      >
+        ⋯
+      </button>
+    </div>
+  )
+}
+
+function FolderEndDropZone({ folderId, isHovered }: { folderId: number; isHovered: boolean }) {
+  const { setNodeRef } = useDroppable({
+    id: folderEndDropId(folderId),
+    data: { kind: 'folder-end', folderId },
+  })
+  return (
+    <div
+      ref={setNodeRef}
+      className={isHovered ? `${styles.dropSlot} ${styles.dropSlotOver}` : styles.dropSlot}
+      aria-hidden="true"
+    />
+  )
+}
+
+function TopLevelEndDropZone({ isHovered }: { isHovered: boolean }) {
+  const { setNodeRef } = useDroppable({
+    id: DROP_TOP_LEVEL_END_ID,
+    data: { kind: 'top-level-end' },
+  })
+  return (
+    <div
+      ref={setNodeRef}
+      className={isHovered ? `${styles.dropSlot} ${styles.dropSlotOver}` : styles.dropSlot}
+      aria-hidden="true"
+    />
+  )
+}
+
+function SortableFolderGroup({
+  folder,
+  collapsed,
+  isDraggingTask,
+  eligible,
+  isHovered,
+  onToggle,
+  onContextMenu,
+  onOpenManage,
+  children,
+}: {
+  folder: ListFolder
+  collapsed: boolean
+  isDraggingTask: boolean
+  eligible: boolean
+  isHovered: boolean
+  onToggle: () => void
+  onContextMenu: (event: MouseEvent) => void
+  onOpenManage: (button: HTMLButtonElement) => void
+  children: ReactNode
+}) {
+  const id = sidebarFolderId(folder.id)
+  const { setNodeRef, listeners, transform, transition, isDragging } = useSortable({
+    id,
+    data: { kind: 'sidebar-folder', folder },
+  })
+
+  const headerClasses = [
+    styles.itemRow,
+    styles.draggableRow,
+    isDragging ? styles.dragging : '',
+    eligible && !isDragging ? styles.dropEligible : '',
+    eligible && isHovered && !isDragging ? styles.dropOver : '',
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+  const style = isDraggingTask
+    ? undefined
+    : {
+        transform: CSS.Transform.toString(transform),
+        transition,
+      }
+
+  return (
+    <div ref={setNodeRef} style={style} className={styles.folderGroup}>
+      <div className={headerClasses} onContextMenu={onContextMenu} {...listeners}>
+        <button
+          type="button"
+          className={styles.rowButton}
+          onClick={onToggle}
+          aria-expanded={!collapsed}
+        >
+          <span className={styles.chevron} aria-hidden="true">
+            {collapsed ? '▸' : '▾'}
+          </span>
+          <span className={styles.rowLabel}>{folder.name}</span>
+        </button>
+        <button
+          type="button"
+          className={styles.moreButton}
+          aria-label={`管理資料夾「${folder.name}」`}
+          onClick={(event) => onOpenManage(event.currentTarget)}
+        >
+          ⋯
+        </button>
+      </div>
+      {children}
+    </div>
+  )
+}
+
 export default function CategoryColumn({
   selection,
   onSelect,
@@ -63,6 +299,10 @@ export default function CategoryColumn({
   tasks,
   activeRuleIds,
   today,
+  activeDrag,
+  overId,
+  tempExpandedFolderIds,
+  expandFolderRef,
   onCreateList,
   onUpdateList,
   onDeleteList,
@@ -106,6 +346,23 @@ export default function CategoryColumn({
     setCollapsedFolderIds(next)
     persistCollapse(archivedCollapsed, next)
   }
+
+  useEffect(() => {
+    expandFolderRef.current = (folderId: number) => {
+      setCollapsedFolderIds((prev) => {
+        if (!prev.has(folderId)) {
+          return prev
+        }
+        const next = new Set(prev)
+        next.delete(folderId)
+        persistCollapse(archivedCollapsed, next)
+        return next
+      })
+    }
+    return () => {
+      expandFolderRef.current = null
+    }
+  }, [archivedCollapsed, expandFolderRef])
 
   function toggleArchived() {
     const next = !archivedCollapsed
@@ -172,19 +429,35 @@ export default function CategoryColumn({
   }
 
   const tree = sidebarTree(lists)
+  const isDraggingTask = activeDrag?.kind === 'task'
+  const topLevelIds = tree.map((node) =>
+    node.type === 'folder' ? sidebarFolderId(node.folder.id) : sidebarListId(node.list.id),
+  )
+
+  function isListEligible(list: TaskList): boolean {
+    if (activeDrag === null || list.archivedAt !== null) {
+      return false
+    }
+    if (activeDrag.kind === 'task') {
+      return planTaskDrop(activeDrag.task, { listId: list.id }, lists) !== null
+    }
+    if (activeDrag.kind === 'sidebar-list') {
+      return activeDrag.list.id !== list.id
+    }
+    return list.folderId === null
+  }
+
+  const inboxEligible =
+    activeDrag?.kind === 'task' && planTaskDrop(activeDrag.task, { listId: null }, lists) !== null
+
   const trashCount =
     deletingList === null
       ? 0
       : trashCountOnDeleteList(tasks, deletingList.id, today, activeRuleIds)
 
-  function renderListRow(list: TaskList, indented: boolean) {
+  function renderArchivedListRow(list: TaskList) {
     const current = isListCurrent(list.id)
-    const count = list.archivedAt === null ? counts.get(`list:${list.id}`) : undefined
-    const rowClasses = [
-      styles.itemRow,
-      indented ? styles.indented : '',
-      current ? styles.current : '',
-    ]
+    const rowClasses = [styles.itemRow, styles.indented, current ? styles.current : '']
       .filter(Boolean)
       .join(' ')
 
@@ -201,7 +474,6 @@ export default function CategoryColumn({
           aria-current={current}
         >
           <span className={styles.rowLabel}>{list.name}</span>
-          {count !== undefined && <span className={styles.count}>{count}</span>}
         </button>
         <button
           type="button"
@@ -306,6 +578,18 @@ export default function CategoryColumn({
           {TOP_VIEWS.map((item) => {
             const current = isViewCurrent(item.id)
             const count = counts.get(item.id)
+            if (item.id === 'inbox') {
+              return (
+                <InboxDroppableButton
+                  key={item.id}
+                  current={current}
+                  count={count}
+                  eligible={inboxEligible}
+                  isHovered={overId === DROP_INBOX_ID}
+                  onSelect={() => onSelect({ kind: 'view', view: item.id })}
+                />
+              )
+            }
             return (
               <button
                 key={item.id}
@@ -367,46 +651,94 @@ export default function CategoryColumn({
             )}
           </div>
 
-          {tree.map((node) => {
-            if (node.type === 'list') {
-              return renderListRow(node.list, false)
-            }
-            const collapsed = collapsedFolderIds.has(node.folder.id)
-            return (
-              <div key={node.folder.id} className={styles.folderGroup}>
-                <div
-                  className={styles.itemRow}
+          <SortableContext
+            items={isDraggingTask ? [] : topLevelIds}
+            strategy={verticalListSortingStrategy}
+          >
+            {tree.map((node) => {
+              if (node.type === 'list') {
+                const list = node.list
+                return (
+                  <SortableListRow
+                    key={list.id}
+                    list={list}
+                    indented={false}
+                    current={isListCurrent(list.id)}
+                    count={counts.get(`list:${list.id}`)}
+                    isDraggingTask={isDraggingTask}
+                    eligible={isListEligible(list)}
+                    isHovered={overId === sidebarListId(list.id)}
+                    onSelect={() => onSelect({ kind: 'list', listId: list.id })}
+                    onContextMenu={(event) =>
+                      openManageFromContextMenu({ type: 'list', list }, event)
+                    }
+                    onOpenManage={(button) => openManageFromButton({ type: 'list', list }, button)}
+                  />
+                )
+              }
+              const collapsed =
+                collapsedFolderIds.has(node.folder.id) &&
+                !tempExpandedFolderIds.has(node.folder.id)
+              const folderListIds = node.lists.map((list) => sidebarListId(list.id))
+              const folderEligible =
+                activeDrag?.kind === 'sidebar-list' ||
+                (activeDrag?.kind === 'sidebar-folder' && activeDrag.folder.id !== node.folder.id)
+
+              return (
+                <SortableFolderGroup
+                  key={node.folder.id}
+                  folder={node.folder}
+                  collapsed={collapsed}
+                  isDraggingTask={isDraggingTask}
+                  eligible={folderEligible}
+                  isHovered={overId === sidebarFolderId(node.folder.id)}
+                  onToggle={() => toggleFolder(node.folder.id)}
                   onContextMenu={(event) =>
                     openManageFromContextMenu({ type: 'folder', folder: node.folder }, event)
                   }
+                  onOpenManage={(button) =>
+                    openManageFromButton({ type: 'folder', folder: node.folder }, button)
+                  }
                 >
-                  <button
-                    type="button"
-                    className={styles.rowButton}
-                    onClick={() => toggleFolder(node.folder.id)}
-                    aria-expanded={!collapsed}
-                  >
-                    <span className={styles.chevron} aria-hidden="true">
-                      {collapsed ? '▸' : '▾'}
-                    </span>
-                    <span className={styles.rowLabel}>{node.folder.name}</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={styles.moreButton}
-                    aria-label={`管理資料夾「${node.folder.name}」`}
-                    onClick={(event) =>
-                      openManageFromButton({ type: 'folder', folder: node.folder }, event.currentTarget)
-                    }
-                  >
-                    ⋯
-                  </button>
-                </div>
-
-                {!collapsed && node.lists.map((list) => renderListRow(list, true))}
-              </div>
-            )
-          })}
+                  {!collapsed && (
+                    <SortableContext
+                      items={isDraggingTask ? [] : folderListIds}
+                      strategy={verticalListSortingStrategy}
+                    >
+                      {node.lists.map((list) => (
+                        <SortableListRow
+                          key={list.id}
+                          list={list}
+                          indented
+                          current={isListCurrent(list.id)}
+                          count={counts.get(`list:${list.id}`)}
+                          isDraggingTask={isDraggingTask}
+                          eligible={isListEligible(list)}
+                          isHovered={overId === sidebarListId(list.id)}
+                          onSelect={() => onSelect({ kind: 'list', listId: list.id })}
+                          onContextMenu={(event) =>
+                            openManageFromContextMenu({ type: 'list', list }, event)
+                          }
+                          onOpenManage={(button) =>
+                            openManageFromButton({ type: 'list', list }, button)
+                          }
+                        />
+                      ))}
+                      {activeDrag?.kind === 'sidebar-list' && (
+                        <FolderEndDropZone
+                          folderId={node.folder.id}
+                          isHovered={overId === folderEndDropId(node.folder.id)}
+                        />
+                      )}
+                    </SortableContext>
+                  )}
+                </SortableFolderGroup>
+              )
+            })}
+          </SortableContext>
+          {(activeDrag?.kind === 'sidebar-list' || activeDrag?.kind === 'sidebar-folder') && (
+            <TopLevelEndDropZone isHovered={overId === DROP_TOP_LEVEL_END_ID} />
+          )}
         </div>
 
         <div className={styles.separator} role="separator" />
@@ -436,7 +768,7 @@ export default function CategoryColumn({
                 </span>
                 <span className={styles.rowLabel}>已歸檔</span>
               </button>
-              {!archivedCollapsed && lists.archived.map((list) => renderListRow(list, true))}
+              {!archivedCollapsed && lists.archived.map((list) => renderArchivedListRow(list))}
             </div>
           )}
 

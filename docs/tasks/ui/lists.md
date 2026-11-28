@@ -35,3 +35,15 @@
 - 一般任務送 `PATCH /api/tasks/tasks/:id`;未完成的重複實例送 `PATCH /api/tasks/recurrence-rules/:ruleId` 改規則的 `listId`,並在右欄旁註「會套用到這個重複任務的所有未完成實例」。
 - 已完成的重複實例與已歸檔清單、垃圾桶內的任務不提供「移到清單」。
 - 寫入皆走 `ThreeColumnLayout` 既有佇列,成功後重抓 `GET /api/tasks/tasks` 與 `GET /api/tasks/lists`,任務離開目前視圖時照既有焦點遞補規則處理。
+
+## 拖曳排序與拖放移清單(`sidebarDrop.ts`、`sidebarDnd.ts`)
+
+- `ThreeColumnLayout` 以單一 `@dnd-kit/core` `<DndContext>` 包住左欄與中欄(不含右欄 checklist 自己的 `DndContext`),搭配 `<DragOverlay>` 避免被各欄捲動容器裁切;不加入 `KeyboardSensor`。
+- 感應器使用 `GuardedPointerSensor`(滑鼠／觸控筆移動超過 5px 才啟動,遇 `touch` 不啟動)與 `GuardedTouchSensor`(觸控長按 250ms 啟動),寫入排隊期間不啟動拖曳;單純點擊照常選取。
+- **左欄排序與資料夾**:
+  - 資料夾只能在最上層移動;未歸檔清單可於最上層排序、拖到資料夾標題上(排在該資料夾最後)或拖進展開的資料夾內,也可拖出資料夾;已歸檔清單不可拖曳也不作放置目標。
+  - 拖曳清單停在收合的資料夾標題上 500ms 會暫時展開該資料夾;若未放入該資料夾(移開或取消),放下／取消後恢復原收合狀態,若放入該資料夾則保留展開並更新 `localStorage`。
+  - 純計算在 `lib/sidebarDrop.ts` 的 `planSidebarDrop`;跨層移動在同一個佇列工作內依序送 `PATCH /api/tasks/lists/:id`(改 `folderId`)與 `PUT /api/tasks/lists/order`,任一步失敗即停下、重抓 `GET /api/tasks/lists` 並顯示錯誤(不回滾)。
+- **中欄任務拖到左欄**:
+  - 未歸檔視圖內的任務列(不含已完成的重複實例與已歸檔清單唯讀列)可拖到左欄的「收集箱」或未歸檔清單上;純計算在 `planTaskDrop`,拖曳任務期間左欄 `SortableContext` 傳入空陣列以免清單列位移。
+  - 拖曳中只有接得住的目標顯示高亮樣式,接不住的目標(自己的清單、已歸檔清單、資料夾)不變;取消或放回原處不送任何請求。

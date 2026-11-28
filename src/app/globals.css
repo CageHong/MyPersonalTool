@@ -215,6 +215,9 @@
   --color-nav-hover-bg: var(--palette-rose-gray);
   --color-nav-selected-bg: var(--palette-cream);
   --color-nav-selected-border: var(--palette-rust);
+  --color-nav-drop-bg: var(--palette-rose-gray);
+  --color-nav-drop-border: var(--palette-rust);
+  --color-task-dragging-bg: var(--palette-cream);
 
   /* ---- 圖表(finance 的報表) ----
      固定支出用深色、變動用淺色:疊在一起時固定在下面、比較穩;正式的分類色在 finance 配色時再定 */
