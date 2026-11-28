@@ -12,3 +12,17 @@ export class NotFoundError extends NotFoundErrorBase {
     super(`Task ${id} not found`, id)
   }
 }
+
+export class ProjectTodoNotFoundError extends NotFoundErrorBase {
+  constructor(projectId: string) {
+    super(`Project todo source ${projectId} not found`, projectId)
+  }
+}
+
+// 設定檔損毀或 I/O 失敗：不繼承平台基底，由 handleError 映成 500 INTERNAL_ERROR
+export class ProjectTodosConfigError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'ProjectTodosConfigError'
+  }
+}
