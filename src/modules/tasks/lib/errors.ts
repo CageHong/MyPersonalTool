@@ -34,6 +34,9 @@ const DISPLAY_FIELDS = [
   'daysBefore',
   'kind',
   'time',
+  'listId',
+  'folderId',
+  'items',
 ] as const
 
 const GENERAL_CODES: readonly string[] = ['NOT_FOUND', 'INTERNAL_ERROR', 'VALIDATION_FAILED']
@@ -51,6 +54,10 @@ const FIELD_MESSAGES: Record<string, string> = {
   'daysBefore.invalid_value': '提前天數不正確',
   'kind.invalid_value': '提醒類型不正確',
   'time.invalid_value': '時刻格式不正確,要像 09:00',
+  'listId.invalid_value': '指定的清單不存在或已歸檔',
+  'listId.not_allowed': '重複實例不能單獨移動清單,請修改重複規則',
+  'folderId.invalid_value': '指定的資料夾不存在',
+  'items.mismatch': '排序項目與目前清單不一致',
 }
 
 const GENERAL_MESSAGES: Record<GeneralCode, string> = {

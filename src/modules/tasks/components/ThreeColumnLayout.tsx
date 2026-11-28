@@ -246,7 +246,7 @@ export default function ThreeColumnLayout() {
 
   // 篩選在前端做,GET /api/tasks/tasks 照舊拿全部。重複實例每條規則只剩一個代表,
   // 非代表的實例不在 visibleTasks 裡,所以也選不到(網址上的 task 會被下面的 effect 清掉)
-  const { tasks: visibleTasks, overdueCounts } = filterTasks(tasks, view, today)
+  const { tasks: visibleTasks, overdueCounts } = filterTasks(tasks, view, today, new Set())
 
   // 分組、排序、置頂只決定畫面上的區塊與順序,不改變「看得到哪些任務」;選取仍從 visibleTasks 找
   const listKey = listKeyOf(view)

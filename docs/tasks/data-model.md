@@ -29,6 +29,7 @@
 | `editedAt` | integer (Unix 秒) | 是 | `null` = 建立後未被編輯過;`0` = 欄位上線前既有的未完成重複實例,是否編輯過未知 |
 | `excludeFromSummary` | integer(布林)預設 false | 否 | 不進三則每日摘要;不影響個別提醒 |
 | `deletedAt` | integer (Unix 秒) | 是 | `null` = 未刪除;有值 = 在垃圾桶(軟刪除,見 decisions §6h) |
+| `listId` | integer FK → `task_list.id`,ON DELETE SET NULL | 是 | `null` = 收集箱;有值 = 所屬自訂清單(見 decisions §6i) |
 
 ### 時間處理規則
 
@@ -69,13 +70,42 @@
 - 重複任務:改排程與停止重複呼叫的 `deleteFutureIncomplete` 連垃圾桶裡的未來未完成實例一起硬刪;「錯過就跳過」(`deleteMissedUntouched`)與非排程欄位的就地更新不動垃圾桶裡的實例。
 - 垃圾桶任務不進摘要也不發個別提醒(通知層透過 `listTasks()` 取任務),還原後同日內恢復提醒。
 
+## `task_list_folder` 與 `task_list`
+
+自訂清單與資料夾(decisions §6i)。收集箱不是 `task_list` 裡的一列,而是 `task.listId IS NULL`。
+
+### `task_list_folder`
+
+| 欄位 | 型別 | 可空 | 說明 |
+|---|---|---|---|
+| `id` | integer PK autoincrement | 否 | |
+| `name` | text | 否 | trim 後不可空,可重名 |
+| `position` | integer | 否 | 與最上層的未歸檔清單共用排序空間 |
+| `createdAt` / `updatedAt` | integer (Unix 秒) | 否 | |
+
+### `task_list`
+
+| 欄位 | 型別 | 可空 | 說明 |
+|---|---|---|---|
+| `id` | integer PK autoincrement | 否 | |
+| `name` | text | 否 | trim 後不可空,可重名 |
+| `folderId` | integer FK → `task_list_folder.id`,ON DELETE SET NULL | 是 | `null` = 最上層 |
+| `position` | integer | 否 | 所屬層級的順序;已歸檔清單不參與排序 |
+| `archivedAt` | integer (Unix 秒) | 是 | `null` = 未歸檔;有值 = 已歸檔 |
+| `createdAt` / `updatedAt` | integer (Unix 秒) | 否 | |
+
+- `createTask`、`createTasks`、`updateTask`、`updateRule` 只接受存在且未歸檔的 `listId`(否則 `listId: invalid_value`);重複實例不能單獨改 `listId`(`not_allowed`)。
+- `deleteFolder(id)`:資料夾內的所有清單(含已歸檔)設 `folderId = null`,未歸檔清單依原順序接在最上層最後,再刪資料夾。
+- `deleteList(id, today)`:停止該清單的進行中重複規則(補齊後設 `endedAt` 並硬刪明天起未完成實例)、將清單內未進垃圾桶的任務軟刪除(`deletedAt`)、刪除 `task_list_view` 的 `list:<id>` 設定,清空 `task` 與 `task_recurrence_rule` 的 `list_id` 後刪除清單列。
+- 歸檔清單內的任務不出現在智慧檢視(`today`/`next7`/`open`/`done`)、每日摘要與個別提醒(含規則未產生實例的展開),只在該清單本身看得到。
+
 ## `task_list_view`
 
 清單的呈現設定(分組與排序),每個清單一列。它描述「現在想怎麼看這個清單」,不是任務的屬性(理由見 `docs/tasks/decisions.md` §6d)。
 
 | 欄位 | 型別 | 可空 | 說明 |
 |---|---|---|---|
-| `listKey` | text PK | 否 | 清單的識別字;目前只有智慧檢視的 id:`today` / `next7` / `open` / `done` |
+| `listKey` | text PK | 否 | 清單的識別字:`today` / `next7` / `open` / `done` / `inbox` / `list:<正整數>` |
 | `groupBy` | text | 否 | `none` / `date` / `priority`,CHECK |
 | `sortBy` | text | 否 | `created` / `dueDate` / `priority` / `title`,CHECK |
 | `sortDirection` | text | 否 | `asc` / `desc`,CHECK |
@@ -135,6 +165,7 @@
 | `excludeFromSummary` | integer(布林)預設 false | 否 | 範本內容,會帶到新產生的實例;修改時從明天起未完成的實例重新產生 |
 | `generatedThrough` | text `YYYY-MM-DD` | 是 | 水位線:實例已產生到哪一天;`null` = 尚未產生 |
 | `endedAt` | integer (Unix 秒) | 是 | `null` = 仍在重複 |
+| `listId` | integer FK → `task_list.id`,ON DELETE SET NULL | 是 | 範本內容,會帶到新產生的實例;修改時所有未完成且未進垃圾桶的實例一併移動 |
 | `createdAt` / `updatedAt` | integer (Unix 秒) | 否 | 水位線前進不更新 `updatedAt` |
 
 ### `task_recurrence_rule_checklist_item`

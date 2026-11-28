@@ -111,7 +111,27 @@
 
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
+  - `src/modules/tasks/db/schema.ts`:新增 `taskListFolder`、`taskList` 表,在 `task` 與 `taskRecurrenceRule` 加入可空外鍵 `listId`(`list_id`)。
+  - `src/modules/tasks/drizzle/0013_tricky_madame_hydra.sql` 與 `meta/`:由 `npm run tasks:db:generate` 產生的 migration。
+  - `src/modules/tasks/lib/tasks.ts`:`Task` 與 `TaskPatch` 加上 `listId`。
+  - `src/modules/tasks/lib/views.ts`:`ViewId` 與 `VIEWS` 加入 `inbox`(放在 `done` 之後、`habits` 之前);`filterTasks` 支援 `ViewId | { listId: number }` 與 `archivedListIds`,智慧檢視排除歸檔清單任務。
+  - `src/modules/tasks/lib/listView.ts`:`isListKey` 支援 `inbox` 與 `list:<正整數>`,未存過設定時回傳 `BASE_SETTINGS`。
+  - `src/modules/tasks/lib/errors.ts`:加入 `listId`、`folderId`、`items` 的中文欄位錯誤訊息。
+  - `src/modules/tasks/server/lists.ts`(新):實作 `listLists`、`createList`、`updateList`、`deleteList`、`createFolder`、`updateFolder`、`deleteFolder`、`reorderLists`。
+  - `src/modules/tasks/server/tasks.ts`:`createTask`、`createTasks`(同 transaction 整批檢查)、`updateTask` 支援與驗證 `listId`,重複實例單獨改 `listId` 回 `not_allowed`。
+  - `src/modules/tasks/server/recurrence.ts`:抽出 `assertActiveList` 與 `stopRuleInTx`;`createRuleFromTask` 與 `fillRule` 帶入 `listId`;`updateRule` 支援改 `listId` 並移動所有未完成且未進垃圾桶的實例(不走重建)。
+  - `src/modules/tasks/server/notifications.ts`:`dueTaskNotifications` 與 `upcomingTaskNotifications` 查詢已歸檔清單 id 集合,排除歸檔清單內的任務、摘要與個別提醒;規則提醒對「還沒產生實例的展開」一併檢查 `rule.listId` 是否在 `archivedListIds` 中,命中則略過。
+  - `src/app/api/tasks/lists/route.ts`、`[id]/route.ts`、`order/route.ts`、`list-folders/route.ts`、`[id]/route.ts`(新):實作各端點,只做解析、呼叫 `server/lists.ts` 與 `handleError`。
+  - `src/modules/tasks/components/ThreeColumnLayout.tsx`:`filterTasks` 呼叫補上空的 `Set`(最小型別修正)。
+  - `docs/tasks/data-model.md`、`docs/tasks/api.md`:補齊新表、新欄位與新端點文件。
 - 沒做什麼、為什麼:
+  - 沒做左欄清單 UI、新增預設與右欄移動(屬卡 B 範圍)。
+  - 未手動修改 `0013_tricky_madame_hydra.sql` 或 `migrations.test.ts` 的 `SEED`(依 `AGENTS.md` 規定,`SEED` 須符合倒數第二版 schema)。
 - 每個完成條件怎麼驗證的:
+  - `npx next typegen && npx tsc --noEmit && npm run lint && npm test`:全部通過,755/755 測試通過(含 `lists.test.ts`、`notifications.test.ts`、`views.test.ts`、`listView.test.ts`、`migrations.test.ts`)。
+  - 沙盒資料庫套用 migration:`PERSONAL_TOOLS_DATA_DIR=~/Developer/TT/gemini/personal-tools-data npm run tasks:db:migrate` 成功套用,查詢 `task` 表 12 筆既有任務 `list_id` 皆為 `null`。
+  - 沙盒 dev server 端點實測:啟動於 port 3099 實測所有新端點皆符合預期:`GET /api/tasks/lists` -> 200、`POST /api/tasks/lists` (`name: ""`) -> 400 `VALIDATION_FAILED`、`PATCH /api/tasks/lists/999999` -> 404 `NOT_FOUND`、`POST/PATCH/DELETE /api/tasks/list-folders` -> 201/200/204、`POST/PATCH/DELETE /api/tasks/lists` -> 201/200/204、`PUT /api/tasks/lists/order` -> 204(測試資料已於結束前刪除)。
 - 最可能出錯的地方:
+  - `drizzle-kit generate` 在 SQLite `ALTER TABLE task ADD list_id REFERENCES task_list(id)` 時未輸出 `ON DELETE SET NULL`,因此 `deleteList` 內在刪除 `task_list` 列前有主動將 `task.listId` 與 `taskRecurrenceRule.listId` 清為 `null`,避免外鍵約束失敗。若未來有其他路徑直接 `DELETE FROM task_list` 會觸發外鍵錯誤,可於後續需要重建表時再補上 SQL 層的 `ON DELETE SET NULL`。
 - 疑問:
+  - 無。

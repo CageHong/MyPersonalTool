@@ -1,7 +1,8 @@
-import { asc, eq } from 'drizzle-orm'
+import { asc, eq, isNotNull } from 'drizzle-orm'
 import { localDate, localTime } from '@/platform/date'
 import { db } from '../db'
 import {
+  taskList,
   taskNotificationSent,
   taskNotificationSetting,
   taskRecurrenceRule,
@@ -283,6 +284,16 @@ export function dueTaskNotifications(now: Date): TaskDueNotification[] {
 
   const allTasks = listTasks({ today })
   const taskById = new Map(allTasks.map((t) => [t.id, t]))
+  const archivedListIds = new Set(
+    db
+      .select({ id: taskList.id })
+      .from(taskList)
+      .where(isNotNull(taskList.archivedAt))
+      .all()
+      .map((row) => row.id),
+  )
+  const isArchivedTask = (t: { listId: number | null }): boolean =>
+    t.listId !== null && archivedListIds.has(t.listId)
   const allRules = db.select().from(taskRecurrenceRule).all()
   const ruleById = new Map(allRules.map((r) => [r.id, r]))
   const isExcludedFromSummary = (taskId: number): boolean => {
@@ -296,13 +307,14 @@ export function dueTaskNotifications(now: Date): TaskDueNotification[] {
     return full.excludeFromSummary
   }
   const collapsedTasks = collapseRecurring(allTasks, today).tasks
-  const todayTasks = filterTasks(allTasks, 'today', today).tasks.filter(
+  const todayTasks = filterTasks(allTasks, 'today', today, archivedListIds).tasks.filter(
     (t) => !isExcludedFromSummary(t.id),
   )
   const highPriorityTasks = collapsedTasks.filter(
     (t) =>
       t.completedAt === null &&
       t.priority === 5 &&
+      !isArchivedTask(t) &&
       !isExcludedFromSummary(t.id) &&
       (t.dueDate === null || t.dueDate > today),
   )
@@ -389,7 +401,7 @@ export function dueTaskNotifications(now: Date): TaskDueNotification[] {
       })
     } else if (r.taskId !== null) {
       const t = taskById.get(r.taskId)
-      if (!t) {
+      if (!t || isArchivedTask(t)) {
         continue
       }
       const isDueToday =
@@ -403,7 +415,7 @@ export function dueTaskNotifications(now: Date): TaskDueNotification[] {
     } else if (r.ruleId !== null) {
       const instances = tasksByRuleId.get(r.ruleId) ?? []
       for (const t of instances) {
-        if (t.dueDate === null || addDays(t.dueDate, -r.daysBefore!) !== today) {
+        if (isArchivedTask(t) || t.dueDate === null || addDays(t.dueDate, -r.daysBefore!) !== today) {
           continue
         }
         evaluateTaskReminder(r, t, today, sentSet, autoMarkKeys, due)
@@ -436,6 +448,16 @@ export function upcomingTaskNotifications(now: Date): UpcomingNotification[] {
 
   const allTasks = listTasks({ today })
   const taskById = new Map(allTasks.map((t) => [t.id, t]))
+  const archivedListIds = new Set(
+    db
+      .select({ id: taskList.id })
+      .from(taskList)
+      .where(isNotNull(taskList.archivedAt))
+      .all()
+      .map((row) => row.id),
+  )
+  const isArchivedTask = (t: { listId: number | null }): boolean =>
+    t.listId !== null && archivedListIds.has(t.listId)
   const habits = listHabits(today)
   const habitById = new Map(habits.map((h) => [h.id, h]))
   const allRules = db.select().from(taskRecurrenceRule).all()
@@ -502,7 +524,7 @@ export function upcomingTaskNotifications(now: Date): UpcomingNotification[] {
       })
     } else if (r.taskId !== null) {
       const t = taskById.get(r.taskId)
-      if (!t || t.completedAt !== null) {
+      if (!t || t.completedAt !== null || isArchivedTask(t)) {
         continue
       }
       const remindDate =
@@ -529,7 +551,7 @@ export function upcomingTaskNotifications(now: Date): UpcomingNotification[] {
     } else if (r.ruleId !== null) {
       const instances = tasksByRuleId.get(r.ruleId) ?? []
       for (const t of instances) {
-        if (t.completedAt !== null || t.dueDate === null) {
+        if (t.completedAt !== null || t.dueDate === null || isArchivedTask(t)) {
           continue
         }
         const remindDate = addDays(t.dueDate, -r.daysBefore!)
@@ -548,7 +570,11 @@ export function upcomingTaskNotifications(now: Date): UpcomingNotification[] {
       }
 
       const rule = ruleById.get(r.ruleId)
-      if (rule && rule.endedAt === null) {
+      if (
+        rule &&
+        rule.endedAt === null &&
+        (rule.listId === null || !archivedListIds.has(rule.listId))
+      ) {
         const occurrenceDate = addDays(remindDateForTime, r.daysBefore!)
         if (
           (rule.generatedThrough === null || occurrenceDate > rule.generatedThrough) &&
