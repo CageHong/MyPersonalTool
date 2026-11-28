@@ -125,3 +125,17 @@
   color: var(--color-row-done-text);
   text-decoration: line-through;
 }
+
+.draggable {
+  touch-action: pan-y;
+}
+
+/* 拖曳中原本那一列只留空白佔位(保留高度、隱藏內容),浮動預覽交給 DragOverlay */
+.item.dragging {
+  background: transparent;
+  box-shadow: none;
+}
+
+.dragging > * {
+  visibility: hidden;
+}
