@@ -95,6 +95,20 @@
   1. `lib/views.ts` 的 `VIEWS` 陣列會加入 `{ id: 'inbox', label: '收集箱' }`,預計放在 `today` 之前(卡 B 才做左欄 UI,目前 `views.test.ts` 只檢查 `parseView('inbox') === 'inbox'` 與 `trash` 在最後)。
   2. `PUT /api/tasks/lists/order` 若收到非 `null` 且非整數的 `folderId`(例如缺漏或字串),會在 `reorderLists` 回 `ValidationError({ folderId: 'invalid_value' })`;若為整數但資料夾不存在則維持測試要求的 `NotFoundError`。
 
+### 主線確認(2026-11-28)
+
+計畫通過,可以開始實作。兩個細節的答覆:
+
+1. `inbox` 放在 `done` 之後、`habits` 之前(智慧檢視之後、自訂清單之前;左欄的最終排法在卡 B 定)。
+2. `folderId` 照計畫:型別不對回 `folderId: 'invalid_value'`,整數但不存在回 `NotFoundError`。
+
+另外注意:
+- `updateRule`:現在「沒有實際變化就 return」的判斷只看 `scheduleKeys`、`contentKeys` 與 template。`listId` 要算進「有變化」並寫進規則列,但**不要**放進 `contentKeys`——那條路徑只更新今天之後的實例;`listId` 要移所有未完成、不在垃圾桶的實例(含今天與逾期)。只改 `listId` 時不走 `scheduleChanged` 的重生。
+- `deleteList`:停止規則不要在 transaction 裡再呼叫 `stopRule`(它自己開 transaction)。把 `stopRule` 的本體抽成收 `tx` 的內部函式,兩邊共用。
+- `deleteList` 只把「還沒在垃圾桶」的任務設 `deletedAt`;已在垃圾桶的保留原本的 `deletedAt`,只靠外鍵清掉 `listId`。
+- 通知:規則提醒對「還沒產生實例的展開」也要排除歸檔清單,計畫第 11 點有寫到,回報裡說明怎麼做的。
+- `createTask`/`createTasks` 的 `listId` 檢查要查資料庫,不要塞進純的 `collectErrors`;批次新增要在同一個 transaction 裡檢查。
+
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
 - 沒做什麼、為什麼:
