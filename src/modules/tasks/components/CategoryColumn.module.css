@@ -168,6 +168,16 @@
   z-index: 1;
 }
 
+/* 被拖的列浮在其他列上方,要有不透明底色才不會透出下面的字;顏色跟它平常所在的底一樣。
+   選取中的列已有 .current 的底色 */
+.itemRow.dragging:not(.current) {
+  background: var(--color-column-aside);
+}
+
+.folderGroup .itemRow.dragging:not(.current) {
+  background: var(--color-nav-folder-bg);
+}
+
 .dropOver {
   background: var(--color-nav-drop-bg);
   border-style: solid;
