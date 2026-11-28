@@ -48,6 +48,53 @@
 
 ## 實作計畫(標「先擬計畫」時,Gemini 先填,等主線確認)
 
+### 要改的檔案
+1. `src/modules/tasks/db/schema.ts`:新增 `taskListFolder`(`task_list_folder`)與 `taskList`(`task_list`)兩張表;在 `task` 與 `taskRecurrenceRule` 新增 `listId`(`list_id`,可空外鍵參考 `task_list.id`,`onDelete: 'set null'`)。
+2. `npm run tasks:db:generate` 產生的 migration 檔與 `meta/_journal.json`(不手改)。
+3. `src/modules/tasks/db/migrations.test.ts`:在 `SEED` 補上 `task_list_folder`、`task_list` 的測試資料(以及 `task`、`task_recurrence_rule` 的 `list_id`),讓所有表都有種子資料。
+4. `src/modules/tasks/lib/tasks.ts`:`Task` 與 `TaskPatch` 加上 `listId: number | null` / `listId?: number | null`。
+5. `src/modules/tasks/lib/views.ts`:`ViewId` 與 `VIEWS` 加入 `inbox`(`收集箱`);`filterTasks(tasks, scope, today, archivedListIds)` 支援 `ViewId | { listId: number }`,對智慧檢視(`today`/`next7`/`open`/`done`)排除歸檔清單的任務,對 `inbox` 篩出 `completedAt === null && listId === null`,對 `{ listId }` 篩出該清單的未完成任務(不論是否歸檔)。
+6. `src/modules/tasks/lib/listView.ts`:擴充 `ListKey` 與 `isListKey` 支援 `inbox` 與 `list:<正整數>`(`/^list:[1-9]\d*$/`);`listKeyOf` 納入 `inbox`;`defaultSettings` 對 `inbox` 與 `list:*` 回傳 `BASE_SETTINGS`。
+7. `src/modules/tasks/lib/errors.ts`:在 `DISPLAY_FIELDS` 與 `FIELD_MESSAGES` 補上 `listId`、`folderId`、`items` 相關錯誤訊息的中文對照。
+8. `src/modules/tasks/server/lists.ts`(新增):實作 `listLists`、`createList`、`updateList`、`deleteList`、`createFolder`、`updateFolder`、`deleteFolder`、`reorderLists`。
+9. `src/modules/tasks/server/tasks.ts`:`CreateTaskInput`、`UpdateTaskPatch`、`UPDATABLE_KEYS` 加入 `listId`;驗證 `listId` 必須為存在且未歸檔的清單(否則 `listId: 'invalid_value'`);重複實例不可單獨改 `listId`(`listId: 'not_allowed'`)。
+10. `src/modules/tasks/server/recurrence.ts`:`createRuleFromTask` 帶入來源任務的 `listId`;`fillRule` 產生實例時帶入規則的 `listId`;`UpdateRuleChanges` 與 `updateRule` 支援驗證與修改 `listId`,變更時將該規則所有未完成且未進垃圾桶的實例(含今天與逾期)一併更新 `listId`,且不重建實例。
+11. `src/modules/tasks/server/notifications.ts`:`dueTaskNotifications` 與 `upcomingTaskNotifications` 查詢已歸檔清單 id 集合,傳入 `filterTasks`,並排除歸檔清單內的任務、高優先級任務、任務提醒與規則提醒(含未產生實例的展開)。
+12. `src/app/api/tasks/lists/route.ts`(新增):`GET`、`POST`。
+13. `src/app/api/tasks/lists/[id]/route.ts`(新增):`PATCH`、`DELETE`(傳入 `localDate(new Date())`)。
+14. `src/app/api/tasks/lists/order/route.ts`(新增):`PUT`(轉傳 `folderId` 與 `items` 給 `reorderLists`)。
+15. `src/app/api/tasks/list-folders/route.ts`(新增):`POST`。
+16. `src/app/api/tasks/list-folders/[id]/route.ts`(新增):`PATCH`、`DELETE`。
+17. `src/modules/tasks/components/ThreeColumnLayout.tsx`:`filterTasks(tasks, view, today, new Set())` 補上空的 `Set` 讓型別通過(最小修改)。
+18. `docs/tasks/data-model.md` 與 `docs/tasks/api.md`:補齊新表、新欄位與新端點文件。
+
+### 實作步驟
+1. **Schema 與 Migration**:修改 `schema.ts`,執行 `npm run tasks:db:generate`,更新 `migrations.test.ts` 的 `SEED` 並跑測試確認 migration 通過。
+2. **共用型別與純函式(`lib/`)**:更新 `lib/tasks.ts`、`lib/views.ts`、`lib/listView.ts`、`lib/errors.ts`,以及 `ThreeColumnLayout.tsx` 的最小型別修正,驗證 `views.test.ts` 與 `listView.test.ts`。
+3. **伺服器邏輯(`server/`)**:
+   - 新增 `server/lists.ts`:
+     - `listLists`:依 `position, id` 回傳 `folders` 與未歸檔 `lists`;依 `archivedAt DESC, id DESC` 回傳 `archived`。
+     - `createList` / `createFolder`:驗證名稱必填並 trim;計算所屬層級(最上層為資料夾 + 最上層未歸檔清單,資料夾內為該資料夾未歸檔清單)的最大 `position + 1`。
+     - `updateList` / `updateFolder`:處理改名、移入/移出資料夾(放新層級最後)、歸檔(保留首次 `archivedAt`)、取消歸檔(放回原 `folderId` 層級最後);驗證 `archived` 須為布林、`folderId` 須存在。
+     - `reorderLists`:比照 `reorderChecklistItems` 驗證 `items` 恰好等於該層級所有活躍成員(最上層含資料夾與未歸檔清單,資料夾內僅含未歸檔清單),否則拋 `ValidationError({ items: 'mismatch' })`;重新從 `0` 編號。
+     - `deleteFolder`:將資料夾內所有清單(含已歸檔)設 `folderId = null`,未歸檔清單依原順序接在最上層最後,再刪資料夾。
+     - `deleteList(id, today)`:在 transaction 內停止該清單的進行中重複規則(補齊後設 `endedAt` 並硬刪明天起未完成實例)、將清單內未進垃圾桶的任務軟刪除(`deletedAt`)、刪除 `task_list_view` 的 `list:${id}` 設定,最後刪除清單列(`ON DELETE SET NULL` 同步清空任務與規則的 `list_id`)。
+   - 更新 `server/tasks.ts`、`server/recurrence.ts`、`server/notifications.ts`。
+   - 執行 `lists.test.ts` 與 `notifications.test.ts` 驗證。
+4. **API Route Handlers**:建立 5 個新 route 檔,只做參數解析(`parseId`、`readJsonObject`)、呼叫 `server/lists.ts` 與 `handleError`。
+5. **驗證與文件**:
+   - 更新 `docs/tasks/data-model.md` 與 `docs/tasks/api.md`。
+   - 執行 `npx next typegen && npx tsc --noEmit && npm run lint && npm test`。
+   - 在沙盒資料庫套用 migration(`PERSONAL_TOOLS_DATA_DIR=~/Developer/TT/gemini/personal-tools-data npm run tasks:db:migrate`)並確認既有任務 `list_id` 為空。
+   - 啟動沙盒 dev server 用 `curl` 實測每個新端點(含一個 400 與一個 404)。
+   - 填寫回報並 commit。
+
+### 對測試或規格的疑問
+- 無阻斷性疑問,四支測試檔與 `docs/tasks/decisions.md` §6i 的規格一致。
+- 兩處實作細節先確認如下(若主線無異議就照此實作):
+  1. `lib/views.ts` 的 `VIEWS` 陣列會加入 `{ id: 'inbox', label: '收集箱' }`,預計放在 `today` 之前(卡 B 才做左欄 UI,目前 `views.test.ts` 只檢查 `parseView('inbox') === 'inbox'` 與 `trash` 在最後)。
+  2. `PUT /api/tasks/lists/order` 若收到非 `null` 且非整數的 `folderId`(例如缺漏或字串),會在 `reorderLists` 回 `ValidationError({ folderId: 'invalid_value' })`;若為整數但資料夾不存在則維持測試要求的 `NotFoundError`。
+
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
 - 沒做什麼、為什麼:
