@@ -42,6 +42,41 @@
 
 ## 實作計畫(標「先擬計畫」時,Gemini 先填,等主線確認)
 
+### 卡片要選的兩件事
+1. **收合資料夾自動展開後怎麼收**:
+   - **選擇:拖曳期間暫時展開(停留約 500ms 觸發);若沒有放進該資料夾(移開或取消拖曳),放下／取消後恢復原本的收合狀態;若真的把清單放進該資料夾,則保留展開並更新 `localStorage`**,讓使用者看得到剛放進去的清單。
+2. **觸控長按延遲**:
+   - **選擇:250ms(`TouchSensor` 設定 `activationConstraint: { delay: 250, tolerance: 5 }`)**,滑鼠／觸控筆使用 `MouseSensor`(`activationConstraint: { distance: 5 }`),兩者皆不加 `KeyboardSensor`,並比照 `GuardedPointerSensor` 在寫入排隊中擋掉啟動。
+
+### 要改的檔案
+1. `src/modules/tasks/lib/sidebarDrop.ts`(新增):實作 `planSidebarDrop(tree, active, target)` 與 `planTaskDrop(task, target, lists)` 純函式。
+2. `src/modules/tasks/components/sidebarDnd.ts`(新增):定義 `GuardedMouseSensor`、`GuardedTouchSensor`、`DndDragData` 型別與 ID 解析輔助函式(不加入 `KeyboardSensor`)。
+3. `src/modules/tasks/components/ThreeColumnLayout.tsx`:
+   - 以單一 `<DndContext>` 包住左欄與中欄(跨欄拖曳不設 `KeyboardSensor`,搭配 `<DragOverlay>` 避免被各欄 `overflow` 裁切)。
+   - 追蹤 `activeDrag` 狀態、`over` 目標與收合資料夾的 500ms 自動展開計時器,並透過 `planSidebarDrop` / `planTaskDrop` 計算 drop 結果。
+   - 新增 `handleReorderSidebar(plan)`:同層只送 `PUT /api/tasks/lists/order`;跨層在同一個 `enqueue` 工作內先送 `PATCH /api/tasks/lists/[id]` 改 `folderId`、再送 `PUT /api/tasks/lists/order`,任一步失敗即停下、重抓並顯示錯誤。
+   - 任務 drop 沿用 `handleMoveTask`(一般任務 `PATCH /api/tasks/tasks/[id]`,未完成重複實例 `PATCH /api/tasks/recurrence-rules/[id]`),成功後重抓 `tasks` 與 `lists`,焦點沿用既有遞補規則。
+4. `src/modules/tasks/components/CategoryColumn.tsx` + `.module.css`:
+   - 支援外部控制的暫時展開資料夾(`tempExpandedFolderIds`)與拖放目標高亮(`isDropTarget`)。
+   - 收集箱按鈕掛 `useDroppable` 接收任務拖放;未歸檔清單列與資料夾標題掛 `useSortable`(已歸檔清單 `disabled: true` 且不作任務放置目標);資料夾展開時在每個子清單及資料夾尾端提供可放置區,支援「拖到資料夾標題上(排最後)」與「放到資料夾內兩個清單之間」。
+5. `src/modules/tasks/components/TaskItem.tsx` + `.module.css`:
+   - 在 `!readOnly && !(task.recurrenceRuleId !== null && task.completedAt !== null)` 時掛上 `useDraggable`,整列按住移動超過 5px(或觸控長按 250ms)即可拖曳(不加握把),單純點一下仍為選取。
+6. `src/modules/tasks/components/TaskList.tsx`:
+   - 透傳 `archived` 狀態與拖曳中樣式(若有需要)。
+7. `docs/tasks/ui/lists.md`:補上左欄拖曳排序、跨資料夾移動與任務拖到左欄的規則與實作說明。
+
+### 實作步驟
+1. **純函式與測試(`lib/sidebarDrop.ts`)**:實作 `planSidebarDrop` 與 `planTaskDrop`,執行 `lib/sidebarDrop.test.ts` 確認全過。
+2. **感應器與拖曳型別(`components/sidebarDnd.ts`)**:建立 `GuardedMouseSensor`、`GuardedTouchSensor` 與 ID 命名規範(`sidebar:list:<id>`、`sidebar:folder:<id>`、`task:<id>`、`drop:inbox` 等)。
+3. **跨欄 `DndContext` 與寫入串接(`ThreeColumnLayout`)**:串接 `onDragStart`、`onDragOver`(含收合資料夾 500ms 暫時展開)、`onDragEnd`、`onDragCancel`、`DragOverlay`,以及 `handleReorderSidebar` 跨層兩段式順序送出。
+4. **左欄與中欄拖放節點(`CategoryColumn`、`TaskItem`、`TaskList`)**:加上 `useSortable` / `useDroppable` / `useDraggable` 與可接目標的明顯高亮樣式(`.dropTarget`)。
+5. **文件與全面驗證**:更新 `docs/tasks/ui/lists.md`;執行 `npx next typegen && npx tsc --noEmit && npm run lint && npm test`;啟動沙盒 dev server 實測完成條件列出的每一項拖曳與點擊情境;填寫回報並 commit。
+
+### 對測試或規格的疑問
+- `src/modules/tasks/lib/sidebarDrop.test.ts` 與 `docs/tasks/decisions.md` §6i「拖曳」表完全一致,無疑問。
+- 一點實作細節先向主線確認:
+  - `MouseSensor` 在桌機滑鼠與觸控板上都適用 `distance: 5`,但部分混合裝置在觸控螢幕上可能會送 pointer event 而非 mouse event;若改用 `GuardedPointerSensor`(設 `distance: 5`,對 `pointerType === 'touch'` 交由 `GuardedTouchSensor` 的 `delay: 250, tolerance: 5` 處理)可涵蓋得更完整,兩者行為皆符合「滑鼠移動超過 5px、觸控長按才開始」。
+
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
 - 沒做什麼、為什麼:
