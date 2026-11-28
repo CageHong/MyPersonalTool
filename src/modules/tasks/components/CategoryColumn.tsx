@@ -82,14 +82,12 @@ type Props = {
 function InboxDroppableButton({
   current,
   count,
-  eligible,
-  isHovered,
+  isDropTarget,
   onSelect,
 }: {
   current: boolean
   count: number | undefined
-  eligible: boolean
-  isHovered: boolean
+  isDropTarget: boolean
   onSelect: () => void
 }) {
   const { setNodeRef } = useDroppable({
@@ -99,8 +97,7 @@ function InboxDroppableButton({
   const classes = [
     styles.view,
     current ? styles.current : '',
-    eligible ? styles.dropEligible : '',
-    eligible && isHovered ? styles.dropOver : '',
+    isDropTarget ? styles.dropOver : '',
   ]
     .filter(Boolean)
     .join(' ')
@@ -125,8 +122,7 @@ function SortableListRow({
   current,
   count,
   isDraggingTask,
-  eligible,
-  isHovered,
+  isDropTarget,
   onSelect,
   onContextMenu,
   onOpenManage,
@@ -136,8 +132,7 @@ function SortableListRow({
   current: boolean
   count: number | undefined
   isDraggingTask: boolean
-  eligible: boolean
-  isHovered: boolean
+  isDropTarget: boolean
   onSelect: () => void
   onContextMenu: (event: MouseEvent) => void
   onOpenManage: (button: HTMLButtonElement) => void
@@ -154,8 +149,7 @@ function SortableListRow({
     indented ? styles.indented : '',
     current ? styles.current : '',
     isDragging ? styles.dragging : '',
-    eligible && !isDragging ? styles.dropEligible : '',
-    eligible && isHovered && !isDragging ? styles.dropOver : '',
+    isDropTarget && !isDragging ? styles.dropOver : '',
   ]
     .filter(Boolean)
     .join(' ')
@@ -223,8 +217,7 @@ function SortableFolderGroup({
   folder,
   collapsed,
   isDraggingTask,
-  eligible,
-  isHovered,
+  isDropTarget,
   onToggle,
   onContextMenu,
   onOpenManage,
@@ -233,8 +226,7 @@ function SortableFolderGroup({
   folder: ListFolder
   collapsed: boolean
   isDraggingTask: boolean
-  eligible: boolean
-  isHovered: boolean
+  isDropTarget: boolean
   onToggle: () => void
   onContextMenu: (event: MouseEvent) => void
   onOpenManage: (button: HTMLButtonElement) => void
@@ -246,16 +238,13 @@ function SortableFolderGroup({
     data: { kind: 'sidebar-folder', folder },
   })
 
-  const headerClasses = [
-    styles.itemRow,
-    styles.draggableRow,
-    eligible && !isDragging ? styles.dropEligible : '',
-    eligible && isHovered && !isDragging ? styles.dropOver : '',
-  ]
-    .filter(Boolean)
-    .join(' ')
+  const headerClasses = [styles.itemRow, styles.draggableRow].join(' ')
 
-  const groupClasses = [styles.folderGroup, isDragging ? styles.dragging : '']
+  const groupClasses = [
+    styles.folderGroup,
+    isDragging ? styles.dragging : '',
+    isDropTarget && !isDragging ? styles.folderDropOver : '',
+  ]
     .filter(Boolean)
     .join(' ')
 
@@ -290,6 +279,9 @@ function SortableFolderGroup({
         </button>
       </div>
       {children}
+      {isDropTarget && !isDragging && (
+        <div className={styles.folderDropHint}>放到「{folder.name}」</div>
+      )}
     </div>
   )
 }
@@ -587,8 +579,7 @@ export default function CategoryColumn({
                   key={item.id}
                   current={current}
                   count={count}
-                  eligible={inboxEligible}
-                  isHovered={overId === DROP_INBOX_ID}
+                  isDropTarget={inboxEligible && overId === DROP_INBOX_ID}
                   onSelect={() => onSelect({ kind: 'view', view: item.id })}
                 />
               )
@@ -669,8 +660,7 @@ export default function CategoryColumn({
                     current={isListCurrent(list.id)}
                     count={counts.get(`list:${list.id}`)}
                     isDraggingTask={isDraggingTask}
-                    eligible={isListEligible(list)}
-                    isHovered={overId === sidebarListId(list.id)}
+                    isDropTarget={isDraggingTask && isListEligible(list) && overId === sidebarListId(list.id)}
                     onSelect={() => onSelect({ kind: 'list', listId: list.id })}
                     onContextMenu={(event) =>
                       openManageFromContextMenu({ type: 'list', list }, event)
@@ -683,9 +673,6 @@ export default function CategoryColumn({
                 collapsedFolderIds.has(node.folder.id) &&
                 !tempExpandedFolderIds.has(node.folder.id)
               const folderListIds = node.lists.map((list) => sidebarListId(list.id))
-              const folderEligible =
-                activeDrag?.kind === 'sidebar-list' ||
-                (activeDrag?.kind === 'sidebar-folder' && activeDrag.folder.id !== node.folder.id)
 
               return (
                 <SortableFolderGroup
@@ -693,8 +680,10 @@ export default function CategoryColumn({
                   folder={node.folder}
                   collapsed={collapsed}
                   isDraggingTask={isDraggingTask}
-                  eligible={folderEligible}
-                  isHovered={overId === sidebarFolderId(node.folder.id)}
+                  isDropTarget={
+                    activeDrag?.kind === 'sidebar-list' &&
+                    overId === sidebarFolderId(node.folder.id)
+                  }
                   onToggle={() => toggleFolder(node.folder.id)}
                   onContextMenu={(event) =>
                     openManageFromContextMenu({ type: 'folder', folder: node.folder }, event)
@@ -716,8 +705,11 @@ export default function CategoryColumn({
                           current={isListCurrent(list.id)}
                           count={counts.get(`list:${list.id}`)}
                           isDraggingTask={isDraggingTask}
-                          eligible={isListEligible(list)}
-                          isHovered={overId === sidebarListId(list.id)}
+                          isDropTarget={
+                            isDraggingTask &&
+                            isListEligible(list) &&
+                            overId === sidebarListId(list.id)
+                          }
                           onSelect={() => onSelect({ kind: 'list', listId: list.id })}
                           onContextMenu={(event) =>
                             openManageFromContextMenu({ type: 'list', list }, event)

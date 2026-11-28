@@ -134,6 +134,18 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-1);
+  border-radius: var(--radius);
+  background: var(--color-nav-folder-bg);
+}
+
+.folderDropOver {
+  background: var(--color-nav-folder-drop-bg);
+}
+
+.folderDropHint {
+  padding: 0 var(--space-2) var(--space-2) var(--space-3);
+  color: var(--color-nav-drop-border);
+  font-size: var(--text-xs);
 }
 
 .itemRow {
@@ -154,24 +166,6 @@
 .dragging {
   position: relative;
   z-index: 1;
-}
-
-.itemRow.dragging {
-  background: var(--color-nav-hover-bg);
-}
-
-.itemRow.current.dragging {
-  background: var(--color-nav-selected-bg);
-}
-
-.folderGroup.dragging {
-  border-radius: var(--radius);
-  background: var(--color-column-aside);
-}
-
-.dropEligible {
-  border-style: dashed;
-  border-color: var(--color-nav-drop-border);
 }
 
 .dropOver {

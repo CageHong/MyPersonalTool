@@ -145,3 +145,19 @@
 3. 被拖的那一項樣子跟平常一樣;拖資料夾時整塊(含裡面的清單)一起移動。
 
 可以改的檔案同上(新顏色只能加語意層變數)。完成條件:`typegen`、`tsc`、`lint`、`test` 全過;補「追加回報(二)」,說明每一點怎麼做的,commit 後停下。瀏覽器實測由使用者做。
+
+## 追加回報(二)(Gemini 填寫)
+- **1. 資料夾淺底色區塊**:
+  - 在 `src/app/globals.css` 新增兩個語意層變數:`--color-nav-folder-bg: var(--palette-cream)`(比左欄 `--color-column-aside` 淺一階)與 `--color-nav-folder-drop-bg: var(--palette-rose-gray)`。
+  - 在 `src/modules/tasks/components/CategoryColumn.module.css` 的 `.folderGroup` 加上 `border-radius: var(--radius); background: var(--color-nav-folder-bg);`,將資料夾標題與內部清單包在同一塊圓角淺底色區塊裡(收合時只剩標題一列的區塊);外面的清單不加底色。
+- **2. 拖曳時只提示落點**:
+  - 拿掉 `CategoryColumn.tsx` 與 `CategoryColumn.module.css` 中所有的 `.dropEligible` 虛線框樣式。
+  - 改由 `isDropTarget` 精準控制落點提示:
+    - 拖曳左欄清單或資料夾排序時,不亮列,直接靠其他列讓位表示落點。
+    - 拖曳清單停在資料夾標題(`activeDrag?.kind === 'sidebar-list' && overId === sidebarFolderId(node.folder.id)`)上時,整塊 `.folderGroup` 套用 `.folderDropOver`(底色加深為 `--color-nav-folder-drop-bg`),並在區塊內顯示「`放到「<資料夾名稱>」`」(`.folderDropHint`)。
+    - 拖曳任務到左欄時,只有游標底下且接得住的那一列(收集箱或未歸檔的非目前清單)套用 `.dropOver` 亮起來。
+- **3. 被拖曳項目的外觀與資料夾整體移動**:
+  - 在 `CategoryColumn.module.css` 移除 `.itemRow.dragging`、`.itemRow.current.dragging` 與 `.folderGroup.dragging` 的底色覆寫,`.dragging` 只保留 `position: relative; z-index: 1;`,讓被拖曳的清單或資料夾外觀與平常一樣。
+  - `SortableFolderGroup` 的 `ref={setNodeRef}` 與 `CSS.Translate.toString(transform)` 掛在整塊 `.folderGroup` 外層容器上,因此拖曳資料夾時標題與裡面的清單會整塊一起移動。
+- **驗證**:
+  - 已在最後一次修改後執行 `npx next typegen && npx tsc --noEmit && npm run lint && npm test`,全部通過(`785` 項測試全過)。
