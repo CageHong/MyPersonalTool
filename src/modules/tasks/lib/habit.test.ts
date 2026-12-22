@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import {
+  isScheduled,
+  periodEnd,
   periodStart,
   progressOf,
   settingsAt,
@@ -15,15 +17,15 @@ process.env.TZ = 'Europe/Berlin'
 
 let nextId = 1
 function setting(effectiveFrom: string, periodType: PeriodType, target: number | null): HabitSettingsEntry {
-  return { id: nextId++, effectiveFrom, periodType, target }
+  return { id: nextId++, effectiveFrom, periodType, target, weekdays: null }
 }
 
 function logsOn(...dates: string[]) {
-  return dates.map((date) => ({ date }))
+  return dates.map((date) => ({ date, amount: 1 }))
 }
 
 function streak(options: {
-  logs: { date: string }[]
+  logs: { date: string; amount: number }[]
   history: HabitSettingsEntry[]
   today: string
   pauses?: HabitPauseEntry[]
@@ -93,7 +95,7 @@ describe('progressOf', () => {
   const logs = logsOn('2026-09-13', '2026-09-14', '2026-09-16', '2026-09-16', '2026-09-19')
 
   test('counts logs in the period only', () => {
-    assert.deepEqual(progressOf(logs, { periodType: 'weekly', target: 3 }, '2026-09-14'), {
+    assert.deepEqual(progressOf(logs, { periodType: 'weekly', target: 3, weekdays: null }, '2026-09-14'), {
       count: 4,
       target: 3,
       achieved: true,
@@ -101,12 +103,12 @@ describe('progressOf', () => {
   })
 
   test('over-achievement is not capped', () => {
-    const progress = progressOf(logs, { periodType: 'weekly', target: 2 }, '2026-09-14')
+    const progress = progressOf(logs, { periodType: 'weekly', target: 2, weekdays: null }, '2026-09-14')
     assert.ok(progress.count > (progress.target as number))
   })
 
   test('record-only habits have achieved null', () => {
-    assert.deepEqual(progressOf(logs, { periodType: 'daily', target: null }, '2026-09-16'), {
+    assert.deepEqual(progressOf(logs, { periodType: 'daily', target: null, weekdays: null }, '2026-09-16'), {
       count: 2,
       target: null,
       achieved: null,
@@ -207,3 +209,116 @@ describe('streakOf', () => {
     assert.equal(streak({ logs, history, today: '2026-09-19' }), 3)
   })
 })
+
+// ---- 量與指定星期幾(decisions §6j「量與指定星期幾」) ----
+
+// bit 0 = 星期一,同 task_recurrence_rule.weekdays
+const MON = 1 << 0
+const TUE = 1 << 1
+const WED = 1 << 2
+const THU = 1 << 3
+const FRI = 1 << 4
+const MWF = MON | WED | FRI
+
+function weekdaysSetting(effectiveFrom: string, weekdays: number, target: number | null): HabitSettingsEntry {
+  return { id: nextId++, effectiveFrom, periodType: 'weekdays', target, weekdays }
+}
+
+function amounts(...entries: [string, number][]) {
+  return entries.map(([date, amount]) => ({ date, amount }))
+}
+
+describe('isScheduled', () => {
+  test('checks the weekday bit, Monday is bit 0', () => {
+    // 2026-09-14 是星期一
+    assert.equal(isScheduled('2026-09-14', MWF), true)
+    assert.equal(isScheduled('2026-09-15', MWF), false)
+    assert.equal(isScheduled('2026-09-16', MWF), true)
+    assert.equal(isScheduled('2026-09-20', MWF), false)
+    assert.equal(isScheduled('2026-09-20', 1 << 6), true)
+  })
+})
+
+describe('periodStart / periodEnd for weekdays', () => {
+  test('a scheduled day is its own period', () => {
+    assert.equal(periodStart('2026-09-16', 'weekdays', MWF), '2026-09-16')
+    assert.equal(periodEnd('2026-09-16', 'weekdays'), '2026-09-16')
+  })
+
+  test('an unscheduled day maps to the latest scheduled day before it', () => {
+    assert.equal(periodStart('2026-09-17', 'weekdays', MWF), '2026-09-16')
+    // 星期日回到上週五
+    assert.equal(periodStart('2026-09-13', 'weekdays', MWF), '2026-09-11')
+  })
+})
+
+describe('progressOf with amounts', () => {
+  test('sums amounts instead of counting rows', () => {
+    const logs = amounts(['2026-09-14', 250], ['2026-09-16', 500])
+    assert.deepEqual(progressOf(logs, { periodType: 'weekly', target: 1000, weekdays: null }, '2026-09-14'), {
+      count: 750,
+      target: 1000,
+      achieved: false,
+    })
+    const more = [...logs, { date: '2026-09-18', amount: 250 }]
+    assert.equal(progressOf(more, { periodType: 'weekly', target: 1000, weekdays: null }, '2026-09-14').achieved, true)
+  })
+
+  test('weekdays period counts only its own day, not unscheduled days after it', () => {
+    const logs = amounts(['2026-09-16', 1], ['2026-09-17', 1])
+    assert.deepEqual(progressOf(logs, { periodType: 'weekdays', target: 2, weekdays: MWF }, '2026-09-16'), {
+      count: 1,
+      target: 2,
+      achieved: false,
+    })
+  })
+})
+
+describe('streakOf with amounts', () => {
+  test('a day is achieved when the amounts add up to the target', () => {
+    const history = [setting('2026-09-01', 'daily', 2000)]
+    const logs = amounts(['2026-09-15', 1500], ['2026-09-15', 500], ['2026-09-16', 2000], ['2026-09-17', 1000])
+    // 9/17 是今天、還沒達成,不算斷
+    assert.equal(streak({ logs, history, today: '2026-09-17' }), 2)
+  })
+})
+
+describe('streakOf for weekdays', () => {
+  test('unscheduled days neither count nor break', () => {
+    // 9/1 是星期二;排定日從 9/2 開始,9/4(五)沒做
+    const history = [weekdaysSetting('2026-09-01', MWF, 1)]
+    const logs = logsOn('2026-09-02', '2026-09-07', '2026-09-09', '2026-09-11', '2026-09-14', '2026-09-16')
+    assert.equal(streak({ logs, history, today: '2026-09-17' }), 5)
+  })
+
+  test('on an unscheduled day the last scheduled day is already over: missing it breaks', () => {
+    const history = [weekdaysSetting('2026-09-01', MWF, 1)]
+    const logs = logsOn('2026-09-11', '2026-09-14')
+    assert.equal(streak({ logs, history, today: '2026-09-17' }), 0)
+  })
+
+  test('today scheduled and not yet done does not break', () => {
+    const history = [weekdaysSetting('2026-09-01', MWF, 1)]
+    const logs = logsOn('2026-09-11', '2026-09-14')
+    assert.equal(streak({ logs, history, today: '2026-09-16' }), 2)
+  })
+
+  test('a log on an unscheduled day is not attributed to the previous scheduled day', () => {
+    const history = [weekdaysSetting('2026-09-01', MWF, 2)]
+    const logs = logsOn('2026-09-14', '2026-09-15')
+    assert.equal(streak({ logs, history, today: '2026-09-16' }), 0)
+  })
+
+  test('changing the weekday mask restarts the streak like a period change', () => {
+    const history = [weekdaysSetting('2026-09-01', MWF, 1), weekdaysSetting('2026-09-15', TUE | THU, 1)]
+    const logs = logsOn('2026-09-09', '2026-09-11', '2026-09-14', '2026-09-15', '2026-09-17')
+    assert.equal(streak({ logs, history, today: '2026-09-17' }), 2)
+  })
+
+  test('changing only the target keeps the weekday streak', () => {
+    const history = [weekdaysSetting('2026-09-01', MWF, 1), weekdaysSetting('2026-09-15', MWF, 2)]
+    const logs = logsOn('2026-09-11', '2026-09-14', '2026-09-16', '2026-09-16')
+    assert.equal(streak({ logs, history, today: '2026-09-16' }), 3)
+  })
+})
+
