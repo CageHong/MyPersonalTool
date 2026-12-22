@@ -134,12 +134,14 @@ const PERIOD_LABELS: Record<PeriodType, string> = {
   daily: '今天',
   weekly: '本週',
   monthly: '本月',
+  weekdays: '今天',
 }
 
 const STREAK_UNITS: Record<PeriodType, string> = {
   daily: '天',
   weekly: '週',
   monthly: '個月',
+  weekdays: '天',
 }
 
 export const PERIOD_OPTIONS: { value: PeriodType; label: string }[] = [

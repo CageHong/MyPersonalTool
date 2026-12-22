@@ -9,7 +9,7 @@ import {
   taskReminder,
 } from '../db/schema'
 import { addDays, diffDays } from '../lib/date'
-import { periodEnd, periodStart } from '../lib/habit'
+import { isScheduled, periodEnd, periodStart } from '../lib/habit'
 import { expandRule } from '../lib/recurrence'
 import { collapseRecurring, filterTasks } from '../lib/views'
 import { ValidationError } from './errors'
@@ -186,7 +186,7 @@ function buildSummaryBody(
   habits: HabitSummary[],
   today: string,
 ): string {
-  const activeTargeted = habits.filter((h) => !h.paused && h.target !== null)
+  const activeTargeted = habits.filter((h) => !h.paused && h.target !== null && h.scheduledToday)
   const sections: string[] = []
 
   if (kind === 'morning') {
@@ -379,7 +379,7 @@ export function dueTaskNotifications(now: Date): TaskDueNotification[] {
 
     if (r.habitId !== null) {
       const h = habitById.get(r.habitId)
-      if (!h || h.paused) {
+      if (!h || h.paused || !h.scheduledToday) {
         continue
       }
       const baseKey = `reminder:${r.id}:${r.time}`
@@ -507,9 +507,12 @@ export function upcomingTaskNotifications(now: Date): UpcomingNotification[] {
       if (!h || h.paused) {
         continue
       }
+      if (h.periodType === 'weekdays' && (!h.weekdays || !isScheduled(remindDateForTime, h.weekdays))) {
+        continue
+      }
       if (
         h.target !== null &&
-        periodStart(remindDateForTime, h.periodType) === h.periodStart &&
+        periodStart(remindDateForTime, h.periodType, h.weekdays) === h.periodStart &&
         h.progress.achieved === true
       ) {
         continue

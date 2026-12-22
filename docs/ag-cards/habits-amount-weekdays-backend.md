@@ -126,7 +126,23 @@
 
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
+  - `src/modules/tasks/db/schema.ts`:新增 `habit.unit` / `step` / `weekdays`、`habit_log.amount`、`habit_settings_history.weekdays` 與 `'weekdays'` 週期及 CHECK 約束。
+  - `src/modules/tasks/drizzle/0014_fair_wallow.sql`、`0015_broad_scalphunter.sql`:以 `npm run tasks:db:generate` 分兩步產生加欄位與重建表 CHECK 約束的 migration。
+  - `src/modules/tasks/db/migrations.test.ts`:補上 `task_list_folder`、`task_list` 種子(含 `habit` 四張 cascade 子表各一筆),驗證重建 `habit` 後資料保留且外鍵無違規。
+  - `src/modules/tasks/lib/habit.ts`:實作 `isScheduled`、`weekdays` 版的 `periodStart` / `periodEnd` / `previousPeriodStart`、`amount` 加總的 `progressOf` 與 `streakOf`(含 mask 變更重算下限、`end < today` 判定、排除未排定日 log)。
+  - `src/modules/tasks/server/habits.ts`:加入 `unit` / `step` / `weekdays` 驗證與歷史記錄、`addLog` / `setLogCount` 排定日檢查(早於建立日退回用目前 `habit` 設定)、依 `step` 拆補/刪除的 `setLogCount`、`listHabits` 的 `scheduledToday` 與 `amount` 加總。
+  - `src/modules/tasks/server/notifications.ts`:三則摘要與個別習慣提醒過濾未排定日、`upcomingTaskNotifications` 依目標提醒日判斷排定與否並傳入 `weekdays`。
+  - `src/modules/tasks/lib/habitView.ts`:`PERIOD_LABELS` 與 `STREAK_UNITS` 補上 `weekdays` 以通過 `tsc`。
+  - `src/modules/tasks/server/notifications.test.ts`:新增 `weekdays` 習慣在摘要、個別提醒、24 小時預告的測試。
+  - `docs/tasks/data-model.md`、`docs/tasks/api.md`:同步更新習慣欄位、領域規則與 API 說明。
 - 沒做什麼、為什麼:
+  - `src/modules/tasks/server/reminders.ts`:僅做提醒 CRUD,不涉排定日過濾,不需修改。
+  - 前端 UI(習慣視圖、右欄、中欄小區塊):依任務卡範圍屬下一張卡,本卡未做。
 - 每個完成條件怎麼驗證的:
+  - `npx next typegen`、`npx tsc --noEmit`、`npm run lint`:全部執行通過,0 錯誤。
+  - `npm test`:879/879 測試全部通過(含主線兩支測試 `habit.test.ts` 35/35、`habitsAmountWeekdays.test.ts` 與 `migrations.test.ts` 2/2、`notifications.test.ts` 新增測試),兩支主線測試未改動。
+  - `docs/tasks/data-model.md`、`docs/tasks/api.md`:已更新並對齊實作。
 - 最可能出錯的地方:
+  - Drizzle Kit 0.31.x 若在同一次 `generate` 同時加欄位與改 CHECK 會產生 `SELECT <新欄位> FROM 舊表` 的錯誤 SQL,因此拆成 0014(加欄位)與 0015(重建表改 CHECK)兩支 migration;已透過 `migrations.test.ts` 確認從 0013 前進到 0015(以及從 0014 前進到 0015)皆正常。
 - 疑問:
+  - 無。

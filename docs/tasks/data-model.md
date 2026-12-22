@@ -201,27 +201,31 @@
 |---|---|---|---|
 | `id` | integer PK autoincrement | 否 | |
 | `name` | text | 否 | trim 後不可空 |
-| `periodType` | text | 否 | `daily` / `weekly` / `monthly`,CHECK |
-| `target` | integer | 是 | 每週期目標次數,CHECK `NULL` 或 `>= 1`;`null` = 紀錄型(不判定達成、沒有 streak) |
+| `periodType` | text | 否 | `daily` / `weekly` / `monthly` / `weekdays`,CHECK |
+| `target` | integer | 是 | 每週期目標次數或量,CHECK `NULL` 或 `>= 1`;`null` = 紀錄型(不判定達成、沒有 streak) |
+| `unit` | text | 是 | 顯示用單位(trim 後最多 10 字,空字串存 `null`);`null` = 次數型 |
+| `step` | integer 預設 1 | 否 | 每次 + / - 增減的量,CHECK `>= 1` |
+| `weekdays` | integer | 是 | bitmask,bit 0 = 星期一 … bit 6 = 星期日;`periodType = 'weekdays'` 時必填 1–127,其餘為 `null`(CHECK) |
 | `sortOrder` | integer | 否 | 小的在前,新建放最後;不保證連號 |
 | `excludeFromSummary` | integer(布林)預設 false | 否 | 不進三則每日摘要;不影響個別提醒 |
 | `createdAt` | integer (Unix 秒) | 否 | |
 
-`periodType` 與 `target` 是「現在的設定」的快取,歷史在 `habit_settings_history`。
+`periodType`、`target` 與 `weekdays` 是「現在的設定」的快取,歷史在 `habit_settings_history`(`unit`、`step` 不進歷史)。
 
 ### 其他習慣表
 
-- `habit_log`(完成一次 = 一列,不存週期累計數):`id`、`habitId`(FK,ON DELETE CASCADE)、`date`(text `YYYY-MM-DD`)、`createdAt`(Unix 秒)。
-- `habit_settings_history`:`id`、`habitId`(FK,ON DELETE CASCADE)、`periodType`、`target`(可空)、`effectiveFrom`(text `YYYY-MM-DD`)。建立習慣時寫第一筆(`effectiveFrom` = 建立日);改週期或改目標都追加**完整**的一筆(`effectiveFrom` = 今天),`name` 不進歷史。同一天多筆時 id 大的較新。
+- `habit_log`(一次記錄 = 一列,不存週期累計數):`id`、`habitId`(FK,ON DELETE CASCADE)、`date`(text `YYYY-MM-DD`)、`amount`(integer 預設 1,CHECK `>= 1`)、`createdAt`(Unix 秒)。
+- `habit_settings_history`:`id`、`habitId`(FK,ON DELETE CASCADE)、`periodType`、`target`(可空)、`weekdays`(可空,CHECK 同 `habit`)、`effectiveFrom`(text `YYYY-MM-DD`)。建立習慣時寫第一筆(`effectiveFrom` = 建立日);改週期、目標或 `weekdays` 都追加**完整**的一筆(`effectiveFrom` = 今天),`name`、`unit`、`step` 不進歷史。同一天多筆時 id 大的較新。
 - `habit_pause`:`id`、`habitId`(FK,ON DELETE CASCADE)、`startDate`、`endDate`(可空,兩端都含當天)。
 
 ### 領域規則
 
 - **停止不建新實體。** `habit` 沒有 `endedAt`:停止中 = 存在 `endDate` 為 null 的 `habit_pause` 列;partial unique index 保證同一習慣最多一段。停止寫 `startDate` = 今天,恢復補 `endDate` = 今天;已停止時再停止(`state: already_paused`)、未停止時恢復(`state: not_paused`)都回 `VALIDATION_FAILED`。
 - **刪除是硬刪除**(同 task),log、設定歷史、停止區間一起刪。要保留紀錄請用停止。
-- `addLog`:日期格式不合 → `invalid_format`;晚於今天 → `invalid_value`;停止中 → `state: paused`;過去日期允許(補登)。`removeLog` 刪該日期 id 最大的一列,沒有 → `date: no_log`。
-- 進度:`count` 是當前週期的 log 數,不封頂。週期起始:daily 當天、weekly 該週 `WEEK_START`(週一)、monthly 1 日。
-- streak(單位跟著週期):從今天所屬週期往前;與任一停止區間有交集的週期跳過(不計入也不中斷);每個週期用它最後一天(不超過今天)生效的 `target` 判定;當前週期未達成不算斷;該期 `target` 為 null(當時是紀錄型)→ 停止。下限是目前週期類型那一段設定的第一筆 `effectiveFrom` 所屬週期:改週期後 streak 從變更起重算,只改目標不重算。
+- `addLog` / `setLogCount`:日期格式不合 → `invalid_format`;晚於今天 → `invalid_value`;停止中 → `state: paused`;依該日當時生效的設定(`settingsAt`,早於建立日時退回用 `habit` 目前設定)若為 `weekdays` 且當天未排定 → `date: not_scheduled`;過去日期允許(補登)。`removeLog` 刪該日期 id 最大的一列,沒有 → `date: no_log`。
+- `setLogCount` 依 `amount` 加總拆補:新總量大於現有加總時,差額拆成每筆一個 `step`、最後一筆放餘數;小於時從最新一筆開始刪到總量不超過目標,不足再照同樣方式補。
+- 進度:`count` 是當前週期的 `amount` 加總,不封頂。週期起始:daily 當天、weekly 該週 `WEEK_START`(週一)、monthly 1 日、weekdays 當天或之前最近的排定日(且未排定日的 log 不計入)。
+- streak(單位跟著週期):從今天所屬週期往前;與任一停止區間有交集的週期跳過(不計入也不中斷);每個週期用它最後一天(不超過今天)生效的 `target` 判定;週期最後一天還沒過(`>= today`)且未達成不算斷,已過(`end < today`)未達成則中斷;該期 `target` 為 null(當時是紀錄型)→ 停止。下限是目前設定段(`periodType` 與 `weekdays` 皆相同)的第一筆 `effectiveFrom` 所屬週期:改週期或改星期 bitmask 後 streak 從變更起重算,只改目標不重算。
 - 用到「今天」的函式都以參數接收 `today`;route 傳伺服器本地時區的 `todayIso()`。
 
 ## 通知
