@@ -907,3 +907,43 @@ describe('tasks in archived lists', () => {
     assert.deepEqual(keysAt(TODAY, '09:00'), [taskKey(r, t.id, TODAY)])
   })
 })
+
+describe('weekdays habits in notifications', () => {
+  const SAT = 1 << 5
+  const SUN = 1 << 6
+
+  test('summaries include weekdays habits only on scheduled days', () => {
+    createHabit({ name: '週六打掃', periodType: 'weekdays', target: 1, weekdays: SAT }, '2026-09-01')
+    createHabit({ name: '週日備餐', periodType: 'weekdays', target: 1, weekdays: SUN }, '2026-09-01')
+
+    assert.equal(messageOf(TODAY, '08:00', `summary:morning@${TODAY}`).body, ['習慣', '- 週六打掃 0/1'].join('\n'))
+    assert.equal(
+      messageOf(TODAY, '15:00', `summary:afternoon@${TODAY}`).body,
+      ['未完成', '- 週六打掃 0/1'].join('\n'),
+    )
+    assert.equal(messageOf(TODAY, '21:00', `summary:evening@${TODAY}`).body, ['習慣', '- 週六打掃 0/1'].join('\n'))
+  })
+
+  test('individual habit reminders fire only on scheduled days', () => {
+    allSummariesOff()
+    const satHabit = createHabit({ name: '週六打掃', periodType: 'weekdays', target: 1, weekdays: SAT }, '2026-09-01')
+    const sunHabit = createHabit({ name: '週日備餐', periodType: 'weekdays', target: 1, weekdays: SUN }, '2026-09-01')
+    const rSat = habitReminder(satHabit.id, '09:00')
+    habitReminder(sunHabit.id, '09:00')
+
+    assert.deepEqual(keysAt(TODAY, '09:00'), [`reminder:${rSat.id}:09:00@${TODAY}`])
+  })
+
+  test('upcoming checks whether the target reminder date is scheduled', () => {
+    allSummariesOff()
+    const sunHabit = createHabit({ name: '週日備餐', periodType: 'weekdays', target: 1, weekdays: SUN }, '2026-09-01')
+    const satHabit = createHabit({ name: '週六打掃', periodType: 'weekdays', target: 1, weekdays: SAT }, '2026-09-01')
+    const rSun = habitReminder(sunHabit.id, '09:00')
+    habitReminder(satHabit.id, '09:00')
+
+    // 週六 20:00 看未來 24 小時內的 09:00 落在週日(TOMORROW):只列週日備餐
+    assert.deepEqual(upcomingTaskNotifications(at(TODAY, '20:00')), [
+      { kind: 'habit', date: TOMORROW, time: '09:00', reminderId: rSun.id, habitId: sunHabit.id, title: '週日備餐' },
+    ])
+  })
+})

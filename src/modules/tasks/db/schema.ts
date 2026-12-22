@@ -171,15 +171,21 @@ export const taskRecurrenceRuleChecklistItem = sqliteTable(
 )
 
 // 習慣:配額(每週期做幾次),不是日曆規則;和 task_recurrence_rule 是兩個獨立實體(decisions §6b)。
-// periodType 與 target 是「現在的設定」的快取,歷史在 habit_settings_history
+// periodType、target 與 weekdays 是「現在的設定」的快取,歷史在 habit_settings_history
 export const habit = sqliteTable(
   'habit',
   {
     id: integer('id').primaryKey({ autoIncrement: true }),
     name: text('name').notNull(),
-    periodType: text('period_type', { enum: ['daily', 'weekly', 'monthly'] }).notNull(),
-    // 每週期的目標次數;null = 紀錄型(只記錄,不判定達成,不算 streak)
+    periodType: text('period_type', { enum: ['daily', 'weekly', 'monthly', 'weekdays'] }).notNull(),
+    // 每週期的目標次數或量;null = 紀錄型(只記錄,不判定達成,不算 streak)
     target: integer('target'),
+    // 單位(顯示用,最多 10 字);null = 次數型(decisions §6j)
+    unit: text('unit'),
+    // 每次按 + / - 增減的量(整數 >= 1,預設 1)
+    step: integer('step').notNull().default(1),
+    // bitmask,bit 0 = 星期一 … bit 6 = 星期日;只有 weekdays 週期使用
+    weekdays: integer('weekdays'),
     // 清單順序,小的在前;不保證連號
     sortOrder: integer('sort_order').notNull(),
     // 不進三則每日摘要;不影響個別提醒(decisions §6j)
@@ -188,8 +194,13 @@ export const habit = sqliteTable(
     createdAt: integer('created_at').notNull(),
   },
   (table) => [
-    check('habit_period_type_check', sql`${table.periodType} IN ('daily', 'weekly', 'monthly')`),
+    check('habit_period_type_check', sql`${table.periodType} IN ('daily', 'weekly', 'monthly', 'weekdays')`),
     check('habit_target_check', sql`${table.target} IS NULL OR ${table.target} >= 1`),
+    check('habit_step_check', sql`${table.step} >= 1`),
+    check(
+      'habit_weekdays_check',
+      sql`(${table.periodType} = 'weekdays' AND ${table.weekdays} BETWEEN 1 AND 127) OR (${table.periodType} <> 'weekdays' AND ${table.weekdays} IS NULL)`,
+    ),
   ],
 )
 
@@ -203,12 +214,17 @@ export const habitLog = sqliteTable(
       .references(() => habit.id, { onDelete: 'cascade' }),
     // 日曆日,YYYY-MM-DD
     date: text('date').notNull(),
+    // 該筆紀錄的量(整數 >= 1,預設 1)
+    amount: integer('amount').notNull().default(1),
     createdAt: integer('created_at').notNull(),
   },
-  (table) => [index('habit_log_habit_date_idx').on(table.habitId, table.date)],
+  (table) => [
+    check('habit_log_amount_check', sql`${table.amount} >= 1`),
+    index('habit_log_habit_date_idx').on(table.habitId, table.date),
+  ],
 )
 
-// 週期與目標的變更歷史:每次改週期或改目標都追加完整的一筆。
+// 週期、目標與排定星期的變更歷史:每次改動都追加完整的一筆。
 // 歷史週期用當時的設定判定,不用現在的設定回頭重算
 export const habitSettingsHistory = sqliteTable(
   'habit_settings_history',
@@ -217,14 +233,23 @@ export const habitSettingsHistory = sqliteTable(
     habitId: integer('habit_id')
       .notNull()
       .references(() => habit.id, { onDelete: 'cascade' }),
-    periodType: text('period_type', { enum: ['daily', 'weekly', 'monthly'] }).notNull(),
+    periodType: text('period_type', { enum: ['daily', 'weekly', 'monthly', 'weekdays'] }).notNull(),
     target: integer('target'),
+    // bitmask,bit 0 = 星期一 … bit 6 = 星期日;只有 weekdays 週期使用
+    weekdays: integer('weekdays'),
     // 日曆日,YYYY-MM-DD;這筆設定從哪天起生效。同一天多筆時 id 大的較新
     effectiveFrom: text('effective_from').notNull(),
   },
   (table) => [
-    check('habit_settings_history_period_type_check', sql`${table.periodType} IN ('daily', 'weekly', 'monthly')`),
+    check(
+      'habit_settings_history_period_type_check',
+      sql`${table.periodType} IN ('daily', 'weekly', 'monthly', 'weekdays')`,
+    ),
     check('habit_settings_history_target_check', sql`${table.target} IS NULL OR ${table.target} >= 1`),
+    check(
+      'habit_settings_history_weekdays_check',
+      sql`(${table.periodType} = 'weekdays' AND ${table.weekdays} BETWEEN 1 AND 127) OR (${table.periodType} <> 'weekdays' AND ${table.weekdays} IS NULL)`,
+    ),
     index('habit_settings_history_habit_effective_idx').on(table.habitId, table.effectiveFrom),
   ],
 )

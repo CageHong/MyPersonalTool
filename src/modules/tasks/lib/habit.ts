@@ -4,7 +4,7 @@
 
 import { addDays, formatIso, parseIso, WEEK_START, weekday } from './date'
 
-export const PERIOD_TYPES = ['daily', 'weekly', 'monthly'] as const
+export const PERIOD_TYPES = ['daily', 'weekly', 'monthly', 'weekdays'] as const
 
 export type PeriodType = (typeof PERIOD_TYPES)[number]
 
@@ -12,6 +12,8 @@ export type HabitSettings = {
   periodType: PeriodType
   // null = 紀錄型:只記錄,不判定達成
   target: number | null
+  // bitmask,bit 0 = 星期一 … bit 6 = 星期日;只有 weekdays 週期使用
+  weekdays: number | null
 }
 
 export type HabitSettingsEntry = HabitSettings & {
@@ -20,7 +22,7 @@ export type HabitSettingsEntry = HabitSettings & {
   effectiveFrom: string
 }
 
-export type HabitLogEntry = { date: string }
+export type HabitLogEntry = { date: string; amount: number }
 
 export type HabitPauseEntry = {
   startDate: string
@@ -35,13 +37,32 @@ export type HabitProgress = {
   achieved: boolean | null
 }
 
-// 週期起始日:daily = 當天,weekly = 該週第一天(WEEK_START),monthly = 該月 1 日
-export function periodStart(date: string, periodType: PeriodType): string {
+// weekdays bitmask: bit 0 = 星期一 … bit 6 = 星期日;weekday() 是 0 = 週日
+export function isScheduled(date: string, weekdays: number): boolean {
+  const bit = (weekday(date) + 6) % 7
+  return (weekdays & (1 << bit)) !== 0
+}
+
+// 週期起始日:daily = 當天,weekly = 該週第一天(WEEK_START),monthly = 該月 1 日,
+// weekdays = 當天或之前最近的排定日
+export function periodStart(date: string, periodType: PeriodType, weekdays?: number | null): string {
   if (periodType === 'daily') {
     return date
   }
   if (periodType === 'weekly') {
     return addDays(date, -((weekday(date) - WEEK_START + 7) % 7))
+  }
+  if (periodType === 'weekdays') {
+    if (!weekdays || weekdays < 1 || weekdays > 127) {
+      return date
+    }
+    for (let offset = 0; offset < 7; offset += 1) {
+      const candidate = offset === 0 ? date : addDays(date, -offset)
+      if (isScheduled(candidate, weekdays)) {
+        return candidate
+      }
+    }
+    return date
   }
   const { year, month } = parseIso(date)
   return formatIso({ year, month, day: 1 })
@@ -49,7 +70,7 @@ export function periodStart(date: string, periodType: PeriodType): string {
 
 // 週期最後一天:下一個週期的起始日前一天
 export function periodEnd(start: string, periodType: PeriodType): string {
-  if (periodType === 'daily') {
+  if (periodType === 'daily' || periodType === 'weekdays') {
     return start
   }
   if (periodType === 'weekly') {
@@ -61,8 +82,8 @@ export function periodEnd(start: string, periodType: PeriodType): string {
   return formatIso({ year, month, day: lastDay })
 }
 
-function previousPeriodStart(start: string, periodType: PeriodType): string {
-  return periodStart(addDays(start, -1), periodType)
+function previousPeriodStart(start: string, periodType: PeriodType, weekdays?: number | null): string {
+  return periodStart(addDays(start, -1), periodType, weekdays)
 }
 
 // 較新的在後:effectiveFrom 升冪,同一天比 id
@@ -81,16 +102,27 @@ export function settingsAt(history: HabitSettingsEntry[], date: string): HabitSe
       found = entry
     }
   }
-  return found === null ? null : { periodType: found.periodType, target: found.target }
+  return found === null
+    ? null
+    : { periodType: found.periodType, target: found.target, weekdays: found.weekdays }
 }
 
-// 某個週期的進度。count 不封頂:超額允許
+// 某個週期的進度。count 為 amount 加總,不封頂:超額允許
 export function progressOf(
   logs: HabitLogEntry[],
   habit: HabitSettings,
   periodStartDate: string,
 ): HabitProgress {
-  const count = logs.filter((log) => periodStart(log.date, habit.periodType) === periodStartDate).length
+  let count = 0
+  for (const log of logs) {
+    if (habit.periodType === 'weekdays') {
+      if (habit.weekdays !== null && isScheduled(log.date, habit.weekdays) && log.date === periodStartDate) {
+        count += log.amount
+      }
+    } else if (periodStart(log.date, habit.periodType, habit.weekdays) === periodStartDate) {
+      count += log.amount
+    }
+  }
   return {
     count,
     target: habit.target,
@@ -113,34 +145,43 @@ export type StreakInput = {
 //   - 與任一停止區間有交集(不要求完全覆蓋)或被豁免的週期跳過,不計入也不中斷
 //   - 每個週期用它最後一天(不超過 today)生效的 target 判定:當前週期因此等於現在的設定;
 //     過去的週期用當時的設定,之後降低目標不會讓斷掉的 streak 接回來
-//   - 當前週期未達成不算斷(還沒結束),已達成則計入
+//   - 週期最後一天還沒過(end >= today)且未達成不算斷,已過(end < today)未達成則中斷
 //   - 某期的 target 為 null(當時是紀錄型)→ 停止:紀錄型改成有目標後,streak 從那時起算
-// 下限是目前週期類型那一段設定的第一筆:改週期後舊週期的紀錄不參與,只改目標不影響下限
+// 下限是目前週期設定段(periodType 與 weekdays 皆相同)的第一筆:改週期或改星期後舊週期的紀錄不參與,只改目標不影響下限
 export function streakOf({ logs, settingsHistory, pauses, today, exempt = [] }: StreakInput): number | null {
   const current = settingsAt(settingsHistory, today)
   if (current === null || current.target === null) {
     return null
   }
-  const { periodType } = current
+  const { periodType, weekdays } = current
 
-  // 從最新往回找,遇到 periodType 不同的那筆為止
+  // 從最新往回找,遇到 periodType 或 weekdays 不同的那筆為止
   const sorted = settingsHistory.filter((entry) => entry.effectiveFrom <= today).sort(compareEntries)
   let lowerIndex = sorted.length - 1
-  while (lowerIndex > 0 && sorted[lowerIndex - 1].periodType === periodType) {
+  while (
+    lowerIndex > 0 &&
+    sorted[lowerIndex - 1].periodType === periodType &&
+    (periodType !== 'weekdays' || sorted[lowerIndex - 1].weekdays === weekdays)
+  ) {
     lowerIndex -= 1
   }
-  const lowerBound = periodStart(sorted[lowerIndex].effectiveFrom, periodType)
+  const lowerBound =
+    periodType === 'weekdays'
+      ? sorted[lowerIndex].effectiveFrom
+      : periodStart(sorted[lowerIndex].effectiveFrom, periodType, weekdays)
 
   const counts = new Map<string, number>()
   for (const log of logs) {
-    const start = periodStart(log.date, periodType)
-    counts.set(start, (counts.get(start) ?? 0) + 1)
+    if (periodType === 'weekdays' && (!weekdays || !isScheduled(log.date, weekdays))) {
+      continue
+    }
+    const start = periodStart(log.date, periodType, weekdays)
+    counts.set(start, (counts.get(start) ?? 0) + log.amount)
   }
   const exemptSet = new Set(exempt)
 
   let streak = 0
-  let start = periodStart(today, periodType)
-  let isCurrent = true
+  let start = periodStart(today, periodType, weekdays)
   while (start >= lowerBound) {
     const end = periodEnd(start, periodType)
     const skipped =
@@ -153,12 +194,11 @@ export function streakOf({ logs, settingsHistory, pauses, today, exempt = [] }: 
       }
       if ((counts.get(start) ?? 0) >= target) {
         streak += 1
-      } else if (!isCurrent) {
+      } else if (end < today) {
         break
       }
     }
-    isCurrent = false
-    start = previousPeriodStart(start, periodType)
+    start = previousPeriodStart(start, periodType, weekdays)
   }
   return streak
 }

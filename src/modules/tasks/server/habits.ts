@@ -2,9 +2,11 @@ import { and, asc, desc, eq, inArray, isNull, max } from 'drizzle-orm'
 import { db } from '../db'
 import { habit, habitLog, habitPause, habitSettingsHistory } from '../db/schema'
 import {
+  isScheduled,
   PERIOD_TYPES,
   periodStart,
   progressOf,
+  settingsAt,
   streakOf,
   type HabitProgress,
   type PeriodType,
@@ -24,28 +26,39 @@ export type CreateHabitInput = {
   periodType: PeriodType
   // 不給或 null = 紀錄型
   target?: number | null
+  // 單位(顯示用,最多 10 字);不給或空字串 = null(次數型)
+  unit?: string | null
+  // 每次 + / - 增減的量(整數 >= 1,預設 1)
+  step?: number
+  // bitmask,bit 0 = 星期一 … bit 6 = 星期日;只有 weekdays 週期使用
+  weekdays?: number | null
   excludeFromSummary?: boolean
 }
 
-// key 不存在 = 不改。periodType、target 有實際變動時追加一筆設定歷史;name、excludeFromSummary 不進歷史
+// key 不存在 = 不改。periodType、target、weekdays 有實際變動時追加一筆設定歷史;name、unit、step、excludeFromSummary 不進歷史
 export type UpdateHabitPatch = {
   name?: string
   periodType?: PeriodType
   target?: number | null
+  unit?: string | null
+  step?: number
+  weekdays?: number | null
   excludeFromSummary?: boolean
 }
 
 export type HabitSummary = Habit & {
   paused: boolean
+  // 今天是否為排定日(非 weekdays 一律 true)
+  scheduledToday: boolean
   // 當前週期的起始日
   periodStart: string
   progress: HabitProgress
   // 紀錄型為 null
   streak: number | null
-  // 本週期(periodStart 到 today)內有紀錄的日期與筆數,日期新的在前。
+  // 本週期(periodStart 到 today)內有紀錄的日期與量加總,日期新的在前。
   // 前端的「退回一次」作用在第一筆:本週期最近有紀錄的那天
   periodCounts: { date: string; count: number }[]
-  // 全期的紀錄筆數
+  // 全期的量加總
   totalLogs: number
 }
 
@@ -53,6 +66,21 @@ type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
 
 function now(): number {
   return Math.floor(Date.now() / 1000)
+}
+
+function normalizeUnit(unit: string | null | undefined): string | null | undefined {
+  if (unit === undefined) {
+    return undefined
+  }
+  if (unit === null) {
+    return null
+  }
+  const trimmed = unit.trim()
+  return trimmed === '' ? null : trimmed
+}
+
+function isValidWeekdaysMask(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 && value <= 127
 }
 
 function collectErrors(input: CreateHabitInput | UpdateHabitPatch, isCreate: boolean): Record<string, string> {
@@ -70,6 +98,26 @@ function collectErrors(input: CreateHabitInput | UpdateHabitPatch, isCreate: boo
   // 在這裡擋掉,不讓資料庫的 CHECK 失敗變成 500
   if (input.target != null && (!Number.isInteger(input.target) || input.target < 1)) {
     fields.target = 'invalid_value'
+  }
+  if (input.unit !== undefined && input.unit !== null) {
+    if (typeof input.unit !== 'string' || input.unit.trim().length > 10) {
+      fields.unit = 'invalid_value'
+    }
+  }
+  if (input.step !== undefined && (!Number.isInteger(input.step) || input.step < 1)) {
+    fields.step = 'invalid_value'
+  }
+  if (input.weekdays !== undefined && input.weekdays !== null && !isValidWeekdaysMask(input.weekdays)) {
+    fields.weekdays = 'invalid_value'
+  }
+  if (isCreate && fields.periodType === undefined && fields.weekdays === undefined) {
+    if (input.periodType === 'weekdays') {
+      if (input.weekdays == null) {
+        fields.weekdays = 'required'
+      }
+    } else if (input.weekdays != null) {
+      fields.weekdays = 'invalid_value'
+    }
   }
   if (input.excludeFromSummary !== undefined && typeof input.excludeFromSummary !== 'boolean') {
     fields.excludeFromSummary = 'invalid_value'
@@ -114,6 +162,9 @@ export function createHabit(input: CreateHabitInput, today: string): Habit {
         name: input.name.trim(),
         periodType: input.periodType,
         target: input.target ?? null,
+        unit: normalizeUnit(input.unit) ?? null,
+        step: input.step ?? 1,
+        weekdays: input.periodType === 'weekdays' ? (input.weekdays ?? null) : null,
         sortOrder: (last ?? -1) + 1,
         excludeFromSummary: input.excludeFromSummary ?? false,
         createdAt: now(),
@@ -126,6 +177,7 @@ export function createHabit(input: CreateHabitInput, today: string): Habit {
         habitId: created.id,
         periodType: created.periodType,
         target: created.target,
+        weekdays: created.weekdays,
         effectiveFrom: today,
       })
       .run()
@@ -139,16 +191,43 @@ export function updateHabit(id: number, patch: UpdateHabitPatch, today: string):
   return db.transaction((tx) => {
     const existing = selectHabit(tx, id)
 
+    const nextPeriodType = patch.periodType ?? existing.periodType
+    let nextWeekdays: number | null
+    if (nextPeriodType === 'weekdays') {
+      nextWeekdays = patch.weekdays !== undefined ? patch.weekdays : existing.weekdays
+      if (nextWeekdays === null) {
+        throw new ValidationError({ weekdays: 'required' })
+      }
+    } else {
+      if (patch.weekdays != null) {
+        throw new ValidationError({ weekdays: 'invalid_value' })
+      }
+      // 從 weekdays 切換成其他週期時自動清除 bitmask
+      nextWeekdays = null
+    }
+
     // 只收白名單裡實際出現、且真的會改變的欄位;整個 patch 沒變就不寫入
-    const updates: Partial<Pick<Habit, 'name' | 'periodType' | 'target' | 'excludeFromSummary'>> = {}
+    const updates: Partial<
+      Pick<Habit, 'name' | 'periodType' | 'target' | 'unit' | 'step' | 'weekdays' | 'excludeFromSummary'>
+    > = {}
     if (patch.name !== undefined && patch.name.trim() !== existing.name) {
       updates.name = patch.name.trim()
     }
-    if (patch.periodType !== undefined && patch.periodType !== existing.periodType) {
-      updates.periodType = patch.periodType
+    if (nextPeriodType !== existing.periodType) {
+      updates.periodType = nextPeriodType
     }
     if (patch.target !== undefined && (patch.target ?? null) !== existing.target) {
       updates.target = patch.target ?? null
+    }
+    const normalizedUnit = normalizeUnit(patch.unit)
+    if (normalizedUnit !== undefined && normalizedUnit !== existing.unit) {
+      updates.unit = normalizedUnit
+    }
+    if (patch.step !== undefined && patch.step !== existing.step) {
+      updates.step = patch.step
+    }
+    if (nextWeekdays !== existing.weekdays) {
+      updates.weekdays = nextWeekdays
     }
     if (patch.excludeFromSummary !== undefined && patch.excludeFromSummary !== existing.excludeFromSummary) {
       updates.excludeFromSummary = patch.excludeFromSummary
@@ -158,10 +237,16 @@ export function updateHabit(id: number, patch: UpdateHabitPatch, today: string):
     }
 
     const [updated] = tx.update(habit).set(updates).where(eq(habit.id, id)).returning().all()
-    // habit 上的是現在設定的快取;歷史追加完整的一筆,不只記變動的欄位
-    if (updates.periodType !== undefined || updates.target !== undefined) {
+    // habit 上的是現在設定的快取;歷史追加完整的一筆,不只記變動的欄位(unit、step 不進歷史)
+    if (updates.periodType !== undefined || updates.target !== undefined || updates.weekdays !== undefined) {
       tx.insert(habitSettingsHistory)
-        .values({ habitId: id, periodType: updated.periodType, target: updated.target, effectiveFrom: today })
+        .values({
+          habitId: id,
+          periodType: updated.periodType,
+          target: updated.target,
+          weekdays: updated.weekdays,
+          effectiveFrom: today,
+        })
         .run()
     }
     return updated
@@ -176,6 +261,19 @@ export function deleteHabit(id: number): void {
   }
 }
 
+// 日期早於建立日時 settingsAt 回 null,退回用 habit 目前的設定判斷是否為排定日
+function assertScheduledOnDate(tx: Tx, existingHabit: Habit, date: string): void {
+  const history = tx
+    .select()
+    .from(habitSettingsHistory)
+    .where(eq(habitSettingsHistory.habitId, existingHabit.id))
+    .all()
+  const effective = settingsAt(history, date) ?? existingHabit
+  if (effective.periodType === 'weekdays' && (!effective.weekdays || !isScheduled(date, effective.weekdays))) {
+    throw new ValidationError({ date: 'not_scheduled' })
+  }
+}
+
 export function addLog(habitId: number, date: string, today: string): HabitLog {
   if (!isCalendarDate(date)) {
     throw new ValidationError({ date: 'invalid_format' })
@@ -186,11 +284,12 @@ export function addLog(habitId: number, date: string, today: string): HabitLog {
   }
 
   return db.transaction((tx) => {
-    selectHabit(tx, habitId)
+    const existingHabit = selectHabit(tx, habitId)
     if (selectOpenPause(tx, habitId)) {
       throw new ValidationError({ state: 'paused' })
     }
-    const [created] = tx.insert(habitLog).values({ habitId, date, createdAt: now() }).returning().all()
+    assertScheduledOnDate(tx, existingHabit, date)
+    const [created] = tx.insert(habitLog).values({ habitId, date, amount: 1, createdAt: now() }).returning().all()
     return created
   })
 }
@@ -217,9 +316,9 @@ export function removeLog(habitId: number, date: string): void {
   })
 }
 
-// 把該日期的 log 補到或刪到 count 筆,回傳結果筆數。UI 的計數一律走這裡:送絕對值,
-// 連按時最後一筆決定結果,中途失敗的請求不會讓次數一路偏掉(decisions §6b)。
-// 驗證同 addLog;要刪時刪最新的幾筆(同 removeLog);count = 0 是清空,不是錯誤
+// 把該日期的 log 總量設成 count(絕對值),回傳結果總量。UI 的計數一律走這裡:
+// 新總量大於現有加總時,差額拆成每筆一個 step、最後一筆放餘數;小於時從最新的一筆開始刪,
+// 刪到加總不超過新總量,不足的部分再照同樣方式補;count = 0 是清空,不是錯誤(decisions §6j)
 export function setLogCount(
   habitId: number,
   date: string,
@@ -240,24 +339,46 @@ export function setLogCount(
   }
 
   return db.transaction((tx) => {
-    selectHabit(tx, habitId)
+    const existingHabit = selectHabit(tx, habitId)
     if (selectOpenPause(tx, habitId)) {
       throw new ValidationError({ state: 'paused' })
     }
+    assertScheduledOnDate(tx, existingHabit, date)
     const existing = tx
-      .select({ id: habitLog.id })
+      .select({ id: habitLog.id, amount: habitLog.amount })
       .from(habitLog)
       .where(and(eq(habitLog.habitId, habitId), eq(habitLog.date, date)))
       .orderBy(desc(habitLog.id))
       .all()
-    if (existing.length > count) {
-      const removeIds = existing.slice(0, existing.length - count).map((row) => row.id)
-      tx.delete(habitLog).where(inArray(habitLog.id, removeIds)).run()
-    } else if (existing.length < count) {
+    let total = existing.reduce((sum, row) => sum + row.amount, 0)
+    if (total > count) {
+      const removeIds: number[] = []
+      for (const row of existing) {
+        if (total <= count) {
+          break
+        }
+        removeIds.push(row.id)
+        total -= row.amount
+      }
+      if (removeIds.length > 0) {
+        tx.delete(habitLog).where(inArray(habitLog.id, removeIds)).run()
+      }
+    }
+    const diff = count - total
+    if (diff > 0) {
       const createdAt = now()
-      tx.insert(habitLog)
-        .values(Array.from({ length: count - existing.length }, () => ({ habitId, date, createdAt })))
-        .run()
+      const fullRows = Math.floor(diff / existingHabit.step)
+      const remainder = diff % existingHabit.step
+      const rows = Array.from({ length: fullRows }, () => ({
+        habitId,
+        date,
+        amount: existingHabit.step,
+        createdAt,
+      }))
+      if (remainder > 0) {
+        rows.push({ habitId, date, amount: remainder, createdAt })
+      }
+      tx.insert(habitLog).values(rows).run()
     }
     return { date, count }
   })
@@ -316,11 +437,18 @@ export function listHabits(today: string): HabitSummary[] {
   return habits.map((row) => {
     const habitLogs = logs.get(row.id) ?? []
     const habitPauses = pauses.get(row.id) ?? []
-    const start = periodStart(today, row.periodType)
+    const start = periodStart(today, row.periodType, row.weekdays)
+    const scheduledToday = row.periodType !== 'weekdays' || (row.weekdays !== null && isScheduled(today, row.weekdays))
     const byDate = new Map<string, number>()
+    let totalLogs = 0
     for (const log of habitLogs) {
-      if (log.date >= start && log.date <= today) {
-        byDate.set(log.date, (byDate.get(log.date) ?? 0) + 1)
+      totalLogs += log.amount
+      const inPeriod =
+        row.periodType === 'weekdays'
+          ? row.weekdays !== null && isScheduled(log.date, row.weekdays) && log.date === start
+          : log.date >= start && log.date <= today
+      if (inPeriod) {
+        byDate.set(log.date, (byDate.get(log.date) ?? 0) + log.amount)
       }
     }
     // 字典序就是時間序;新的在前
@@ -330,6 +458,7 @@ export function listHabits(today: string): HabitSummary[] {
     return {
       ...row,
       paused: habitPauses.some((pause) => pause.endDate === null),
+      scheduledToday,
       periodStart: start,
       progress: progressOf(habitLogs, row, start),
       streak: streakOf({
@@ -341,7 +470,7 @@ export function listHabits(today: string): HabitSummary[] {
         exempt: [],
       }),
       periodCounts,
-      totalLogs: habitLogs.length,
+      totalLogs,
     }
   })
 }

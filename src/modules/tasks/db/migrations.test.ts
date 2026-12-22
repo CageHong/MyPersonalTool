@@ -14,12 +14,14 @@ import { checkNewestMigration } from '../../../platform/testing/migrationCheck'
 import { MIGRATIONS_FOLDER } from './index'
 
 const SEED = `
-INSERT INTO task_recurrence_rule (id, freq, interval, weekdays, start_date, title, created_at, updated_at)
-  VALUES (1, 'weekly', 1, 1, '2030-01-01', 'Water plants', 0, 0);
+INSERT INTO task_list_folder (id, name, position, created_at, updated_at) VALUES (1, 'Work', 0, 0, 0);
+INSERT INTO task_list (id, name, folder_id, position, created_at, updated_at) VALUES (1, 'Inbox', 1, 0, 0, 0);
+INSERT INTO task_recurrence_rule (id, freq, interval, weekdays, start_date, title, list_id, created_at, updated_at)
+  VALUES (1, 'weekly', 1, 1, '2030-01-01', 'Water plants', 1, 0, 0);
 INSERT INTO task_recurrence_rule_checklist_item (rule_id, title, position, created_at, updated_at)
   VALUES (1, 'Balcony', 0, 0, 0);
-INSERT INTO task (id, title, created_at, recurrence_rule_id, occurrence_date) VALUES
-  (1, 'Water plants', 0, 1, '2030-01-01');
+INSERT INTO task (id, title, created_at, recurrence_rule_id, occurrence_date, list_id) VALUES
+  (1, 'Water plants', 0, 1, '2030-01-01', 1);
 INSERT INTO task (id, title, created_at, parent_task_id) VALUES (2, 'Buy soil', 0, 1);
 INSERT INTO task_checklist_item (task_id, title, position, created_at, updated_at) VALUES (1, 'Kitchen', 0, 0, 0);
 INSERT INTO habit (id, name, period_type, target, sort_order, created_at) VALUES (1, 'Read', 'weekly', 3, 0, 0);
