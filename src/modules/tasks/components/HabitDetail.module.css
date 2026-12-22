@@ -48,10 +48,37 @@
   font-size: var(--text-sm);
 }
 
-/* 頻率:三個並排的按鈕,目前的值用選取底色 */
+/* 頻率:並排的按鈕,目前的值用選取底色 */
 .options {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-1);
+}
+
+.weekdays {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.weekday {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--color-button-border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  font-size: var(--text-sm);
+  cursor: pointer;
+}
+
+.weekday[aria-pressed='true'] {
+  background: var(--color-field-selected-bg);
+  font-weight: var(--weight-semibold);
+}
+
+.weekday[aria-disabled='true'] {
+  cursor: default;
 }
 
 .option,

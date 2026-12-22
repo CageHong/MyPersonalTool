@@ -51,7 +51,7 @@ function fullKey(habits: HabitItem[]): string {
 }
 
 export default function HabitBlock({ habits, onStep }: Props) {
-  const eligible = habits.filter((habit) => !habit.paused && habit.target !== null)
+  const eligible = habits.filter((habit) => !habit.paused && habit.target !== null && habit.scheduledToday)
   const filledCount = eligible.filter(isFull).length
 
   // 第一次 render 一律展開:伺服器端沒有 localStorage,在 render 時讀會 hydration 不一致
@@ -217,13 +217,16 @@ export default function HabitBlock({ habits, onStep }: Props) {
                   <span className={styles.name}>{habit.name}</span>
                   <div className={styles.meta}>
                     <span className={styles.progress}>
-                      {progressLabel(habit.periodType, habit.progress.count, habit.target)}
+                      {progressLabel(habit.periodType, habit.progress.count, habit.target, habit.unit)}
                     </span>
                     <HabitCircles
                       name={habit.name}
                       periodType={habit.periodType}
                       count={habit.progress.count}
                       target={habit.target}
+                      step={habit.step}
+                      unit={habit.unit}
+                      disabled={!habit.scheduledToday}
                       onStep={(delta) => onStep(habit, delta)}
                     />
                   </div>

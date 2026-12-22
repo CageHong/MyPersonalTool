@@ -3,7 +3,7 @@ import HabitCircles from './HabitCircles'
 import NewHabitForm from './NewHabitForm'
 import TaskListSkeleton from './TaskListSkeleton'
 import type { ApiError } from '@/modules/tasks/lib/errors'
-import { progressLabel, streakLabel, type HabitItem } from '@/modules/tasks/lib/habitView'
+import { progressLabel, scheduleLabel, streakLabel, type HabitItem } from '@/modules/tasks/lib/habitView'
 import styles from './HabitList.module.css'
 
 // 習慣視圖的中欄。資料與寫入都在 ThreeColumnLayout,這裡只負責畫
@@ -53,8 +53,13 @@ export default function HabitList({
         {/* 進度與 streak 不縮;空間不足時只截名稱 */}
         <div className={styles.meta}>
           <span className={styles.progress}>
-            {progressLabel(habit.periodType, habit.progress.count, habit.target)}
+            {habit.scheduledToday
+              ? progressLabel(habit.periodType, habit.progress.count, habit.target, habit.unit)
+              : '今天沒有排定'}
           </span>
+          {habit.periodType === 'weekdays' && habit.weekdays !== null && (
+            <span className={styles.schedule}>{scheduleLabel(habit.weekdays)}</span>
+          )}
           {/* 紀錄型沒有 streak */}
           {habit.target !== null && habit.streak !== null && (
             <span className={styles.streak}>{streakLabel(habit.periodType, habit.streak)}</span>
@@ -66,6 +71,9 @@ export default function HabitList({
               periodType={habit.periodType}
               count={habit.progress.count}
               target={habit.target}
+              step={habit.step}
+              unit={habit.unit}
+              disabled={!habit.scheduledToday}
               onStep={(delta) => onStep(habit, delta)}
             />
           )}

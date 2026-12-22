@@ -96,7 +96,23 @@
 
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
+  - `src/modules/tasks/lib/habit.ts`：新增並匯出 `weekdayBit(date)`，`isScheduled` 改用它。
+  - `src/modules/tasks/lib/habitView.ts`：`HabitItem` / `HabitPatch` 補 `unit`、`step`、`weekdays`、`scheduledToday`；`stepCounts` 支援 `step`；`circleModel` 僅在無單位且 `step === 1` 時畫圈圈；`progressLabel` / `countAriaLabel` 支援 `unit`；新增 `scheduleLabel`；`PERIOD_OPTIONS` 加入 `weekdays`；`streakLabel('weekdays')` 改回「連續 N 次」。
+  - `src/modules/tasks/lib/errors.ts`：加入 `unit`、`step`、`weekdays`、`date.not_scheduled` 的中文訊息，並讓 `habitCountMessage` 辨識 `date: 'not_scheduled'` 欄位錯誤。
+  - `src/modules/tasks/components/ThreeColumnLayout.tsx`：`stepHabit` 檢查 `scheduledToday` 並傳入 `step` 給 `stepCounts`，失敗時將完整 `ApiError` 傳給 `habitCountMessage`。
+  - `src/modules/tasks/components/HabitCircles.tsx`、`HabitCircles.module.css`：接受 `step`、`unit`、`disabled`，依單位顯示次數與目標，並在 `disabled` 時對所有模式設 `aria-disabled` 且阻擋點擊與鍵盤操作。
+  - `src/modules/tasks/components/HabitList.tsx`、`HabitList.module.css`：未排定日顯示「今天沒有排定」，`weekdays` 習慣在進度旁顯示 `scheduleLabel`，並傳入 `step`、`unit`、`disabled` 給 `HabitCircles`。
+  - `src/modules/tasks/components/HabitBlock.tsx`：以 `scheduledToday` 過濾未排定的 `weekdays` 習慣，並傳入 `unit` 與 `step`。
+  - `src/modules/tasks/components/HabitDetail.tsx`、`HabitDetail.module.css`：頻率加入「指定星期幾」（切換時以 `weekdayBit(today)` 預設今天；切回其他週期只送 `periodType`）、新增星期一～日切換鈕（只剩一天時 `aria-disabled`）、新增「單位」與「每次增減」欄位（皆走 `mutateHabit` 佇列，不停用控制項），目標提示與全期累計帶單位。
+  - `docs/tasks/ui/habits.md`：同步更新習慣視圖、圈圈、樂觀計數與中欄小區塊的文件。
 - 沒做什麼、為什麼:
+  - 未修改 `NewHabitForm.tsx`（維持每天 1 次建立，進階設定在右欄）與主線測試 `src/modules/tasks/lib/habitView.test.ts`（依規定不動）。
+  - 瀏覽器實測依完成條件交由主線與使用者進行。
 - 每個完成條件怎麼驗證的:
+  - 在 `gemini/personal-tools` 執行 `npx next typegen && npx tsc --noEmit && npm run lint && npm test` 全數通過（889 tests / 151 suites pass, 0 fail）。
+  - 以 `git diff` 確認未改動 `src/modules/tasks/lib/habitView.test.ts`、`docs/tasks/decisions.md`、`src/modules/tasks/server/`、`src/modules/tasks/db/`、`src/app/api/`。
 - 最可能出錯的地方:
+  - `HabitDetail` 切換到 `weekdays` 時送 `{ periodType: 'weekdays', weekdays: weekdayBit(today) }`，若使用者在寫入進行中快速連續點擊不同星期鈕，雖走 `mutateHabit` 佇列順序執行，仍建議瀏覽器實測「切到指定星期幾 → 立即點星期鈕 → 切回每天」的畫面同步。
+  - `HabitCircles` 在 `weekdays` + 無單位 + `step === 1` + `target <= 6` 且未排定日（`disabled = true`）的鍵盤操作（`Space` / `Enter` / `ArrowLeft` / `-`）是否完全被擋下，建議實測確認。
 - 疑問:
+  - 無。

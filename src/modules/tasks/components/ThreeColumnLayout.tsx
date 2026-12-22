@@ -1302,12 +1302,13 @@ export default function ThreeColumnLayout() {
   // PUT 送絕對值:最後一筆決定結果,中途的請求順序不影響最終狀態(decisions §6b)
   const stepHabit = useCallback(
     (habit: HabitItem, delta: 1 | -1) => {
+      if (!habit.scheduledToday) {
+        return
+      }
       const id = habit.id
-      const base =
-        countOverridesRef.current.get(id) ??
-        habitsRef.current.find((item) => item.id === id)?.periodCounts ??
-        []
-      const step = stepCounts(base, today, delta)
+      const currentHabit = habitsRef.current.find((item) => item.id === id)
+      const base = countOverridesRef.current.get(id) ?? currentHabit?.periodCounts ?? []
+      const step = stepCounts(base, today, delta, currentHabit?.step ?? habit.step)
       // 本週期沒有紀錄可退
       if (step.writes.length === 0) {
         return
@@ -1344,7 +1345,7 @@ export default function ThreeColumnLayout() {
         // 失敗:清掉覆寫值並重抓,畫面回到伺服器的真實值;訊息講明次數已還原,不靜靜還原
         if (failure !== null) {
           clearCountOverride(id)
-          setError(habitCountMessage(failure.kind === 'general' ? failure.code : 'VALIDATION_FAILED'))
+          setError(habitCountMessage(failure))
         }
         try {
           const refetchFailure = await refetchHabits()

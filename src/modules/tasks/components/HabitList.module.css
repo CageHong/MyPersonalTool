@@ -78,6 +78,7 @@
 }
 
 .progress,
+.schedule,
 .streak {
   color: var(--color-row-meta);
   font-size: var(--text-sm);

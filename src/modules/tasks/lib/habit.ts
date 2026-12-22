@@ -38,9 +38,13 @@ export type HabitProgress = {
 }
 
 // weekdays bitmask: bit 0 = 星期一 … bit 6 = 星期日;weekday() 是 0 = 週日
-export function isScheduled(date: string, weekdays: number): boolean {
+export function weekdayBit(date: string): number {
   const bit = (weekday(date) + 6) % 7
-  return (weekdays & (1 << bit)) !== 0
+  return 1 << bit
+}
+
+export function isScheduled(date: string, weekdays: number): boolean {
+  return (weekdays & weekdayBit(date)) !== 0
 }
 
 // 週期起始日:daily = 當天,weekly = 該週第一天(WEEK_START),monthly = 該月 1 日,
