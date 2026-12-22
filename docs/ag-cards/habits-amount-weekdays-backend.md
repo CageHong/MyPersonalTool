@@ -51,6 +51,79 @@
 
 ## 實作計畫(Gemini 先填,等主線確認)
 
+### 要改的檔案
+
+1. `src/modules/tasks/db/schema.ts`、`src/modules/tasks/drizzle/`(以 `npm run tasks:db:generate` 產生)、`src/modules/tasks/db/migrations.test.ts`
+2. `src/modules/tasks/lib/habit.ts`
+3. `src/modules/tasks/server/habits.ts`
+4. `src/modules/tasks/server/notifications.ts`
+5. `src/modules/tasks/lib/habitView.ts`(僅補 `Record<PeriodType, string>` 的 `'weekdays'` 鍵值以通過 `tsc`,不加新 UI)
+6. `src/modules/tasks/server/habits.test.ts`、`src/modules/tasks/server/notifications.test.ts`(僅補新型別欄位與新增「`weekdays` 通知只在排定日」測試)
+7. `docs/tasks/data-model.md`、`docs/tasks/api.md`
+
+(`src/modules/tasks/server/reminders.ts` 僅處理提醒 CRUD,依排定日過濾都在 `notifications.ts`,無需修改;`src/app/api/tasks/habits/**` 直接轉傳 `CreateHabitInput` / `UpdateHabitPatch` 與 `{ count }` 給 `server/habits.ts`,簽名不變。)
+
+### 實作步驟與關鍵設計
+
+#### 1. Schema、Migration 與 `migrations.test.ts`
+- `habit`:
+  - `periodType` enum 與 `habit_period_type_check` 加入 `'weekdays'`。
+  - 新增 `unit: text('unit')`(可空)。
+  - 新增 `step: integer('step').notNull().default(1)` + CHECK `habit_step_check`:`step >= 1`。
+  - 新增 `weekdays: integer('weekdays')`(可空)+ CHECK `habit_weekdays_check`:`(period_type = 'weekdays' AND weekdays BETWEEN 1 AND 127) OR (period_type <> 'weekdays' AND weekdays IS NULL)`。
+- `habit_log`:
+  - 新增 `amount: integer('amount').notNull().default(1)` + CHECK `habit_log_amount_check`:`amount >= 1`。
+- `habit_settings_history`:
+  - `periodType` enum 與 `habit_settings_history_period_type_check` 加入 `'weekdays'`。
+  - 新增 `weekdays: integer('weekdays')`(可空)+ CHECK `habit_settings_history_weekdays_check`:同 `habit_weekdays_check`。
+- 執行 `npm run tasks:db:generate` 產生 migration。SQLite 修改 CHECK 約束會重建表,確認產生的 SQL 完整複製既有資料並保留外鍵關聯。
+- `migrations.test.ts`:維持 `SEED` 為倒數第二版 schema(不帶新欄位),驗證舊資料在重建表與新增預設欄位後筆數不變、無外鍵違規。
+
+#### 2. `src/modules/tasks/lib/habit.ts`
+- `PERIOD_TYPES` 加入 `'weekdays'`;`HabitSettings` 加 `weekdays: number | null`;`HabitLogEntry` 改為 `{ date: string; amount: number }`;`settingsAt` 回傳含 `weekdays`。
+- 新增 `isScheduled(date: string, weekdays: number): boolean`:將 `weekday(date)`(0 = 週日)換算為 `bit = (weekday(date) + 6) % 7`(bit 0 = 星期一),回傳 `(weekdays & (1 << bit)) !== 0`。
+- `periodStart(date, periodType, weekdays?)`:`periodType === 'weekdays'` 時,若當天排定則回 `date`,否則往前最多找 6 天回傳最近的排定日;`periodEnd(start, periodType)` 對 `'weekdays'` 回傳 `start`。
+- `progressOf`:將符合週期的 log 改為加總 `log.amount`;當 `periodType === 'weekdays'` 時,只有排定日(`isScheduled(log.date, habit.weekdays!)`)且 `log.date === periodStartDate` 的 log 才計入(未排定日的 log 不歸入前一個排定日)。
+- `streakOf`:
+  - **「同一段設定」與下限判斷**:從 `sorted`(已過濾 `effectiveFrom <= today`)最新一筆往回走,「同一段設定」的條件為 `entry.periodType === current.periodType` 且(當 `periodType === 'weekdays'` 時)`entry.weekdays === current.weekdays`。任何 `periodType` 改變或 `weekdays` bitmask 改變都視為切斷設定段,從該段第一筆 `sorted[lowerIndex]` 起算。下限 `lowerBound` 在 `'weekdays'` 時取 `sorted[lowerIndex].effectiveFrom`(因未排定日 `effectiveFrom` 不應把前一個排定日拉進來),其餘週期維持 `periodStart(sorted[lowerIndex].effectiveFrom, periodType)`。
+  - **未排定日 log**:建立 `counts` map 時,對 `'weekdays'` 只計入 `isScheduled(log.date, current.weekdays!)` 的 log,並以 `log.amount` 加總。
+  - **當前週期未達成判定**:將原本 `!isCurrent` 改為 `end < today`(週期最後一天已過才算斷)。一般週期行為不變;`weekdays` 在未排定日看最後一個排定日時 `end < today`,沒達成即斷。
+
+#### 3. `src/modules/tasks/server/habits.ts` 與 API
+- `CreateHabitInput` / `UpdateHabitPatch` 加入 `unit?: string | null`、`step?: number`、`weekdays?: number | null`;`HabitSummary` 加入 `scheduledToday: boolean`。
+- 驗證:
+  - `unit`:非 null 時必須為字串,`trim()` 後空字串存 `null`,超過 10 字回 `{ unit: 'invalid_value' }`。
+  - `step`:須為正整數(`>= 1`),否則 `{ step: 'invalid_value' }`。
+  - `weekdays`:依更新後的最終 `periodType` 檢查—`'weekdays'` 時必填(`== null` 回 `required`,非 1–127 整數回 `invalid_value`);非 `'weekdays'` 時若傳入非 null 值回 `{ weekdays: 'invalid_value' }`,而從 `'weekdays'` 切換成其他週期且未傳 `weekdays` 時自動清為 `null`。
+- `updateHabit`:`unit`、`step` 變動不寫 `habit_settings_history`;`periodType`、`target`、`weekdays` 任一實際變動時寫入完整一筆歷史(含 `weekdays`)。
+- `addLog` / `setLogCount`:依 `settingsAt(history, date)` 判斷該日當時生效的設定,若為 `'weekdays'` 且 `!isScheduled(date, settings.weekdays!)` 回 `ValidationError({ date: 'not_scheduled' })`。
+- `setLogCount`:`PUT /api/tasks/habits/:id/logs` 的 body 維持 `{ count }`(語意為該日總量):
+  - 取得該日現有 logs(依 `id` 降冪)計算現有加總 `currentTotal`。
+  - 若 `count < currentTotal`:從最新一筆開始刪除,直到剩餘加總 `<= count`。
+  - 計算差額 `diff = count - remainingTotal`:若 `diff > 0`,拆成 `Math.floor(diff / habit.step)` 筆 `amount = habit.step`,若有餘數 `diff % habit.step > 0` 再補一筆該餘數。
+  - 現有前端 −/+ 在 `step = 1` 時,每次送出 `count ± 1`,增補 1 筆 `amount = 1` 或刪除最新 1 筆 `amount = 1`,行為與原本完全一致。
+- `listHabits(today)`:
+  - `start = periodStart(today, row.periodType, row.weekdays)`。
+  - `scheduledToday = row.periodType !== 'weekdays' || isScheduled(today, row.weekdays!)`。
+  - `periodCounts` 與 `totalLogs` 改為 `log.amount` 加總。
+
+#### 4. `src/modules/tasks/server/notifications.ts`
+- `buildSummaryBody`:
+  - `activeTargeted` 改為 `habits.filter((h) => !h.paused && h.target !== null && h.scheduledToday)`。
+  - `morning` / `afternoon`:`weekdays` 習慣只在排定日進入摘要。
+  - `evening`:既有的 `!h.progress.achieved && periodEnd(h.periodStart, h.periodType) === today` 搭配 `h.scheduledToday`,只在「今天是排定日且未達成」時進入晚上收尾(在未排定日不會送出)。
+- `dueTaskNotifications`(個別習慣提醒):
+  - `if (!h || h.paused || !h.scheduledToday) continue`,未排定日不送出。
+- `upcomingTaskNotifications`(接下來 24 小時):
+  - 算出 `remindDateForTime` 後,若 `h.periodType === 'weekdays' && !isScheduled(remindDateForTime, h.weekdays!)` 則 `continue` 過濾掉。
+  - 比較是否同週期已達標時,呼叫 `periodStart(remindDateForTime, h.periodType, h.weekdays) === h.periodStart`。
+
+#### 5. 最小編譯修正、文件與驗證
+- `src/modules/tasks/lib/habitView.ts`:`PERIOD_LABELS` 與 `STREAK_UNITS` 補上 `weekdays`。
+- `habits.test.ts`、`notifications.test.ts`:補齊型別欄位,並在 `notifications.test.ts` 加入 `weekdays` 習慣在排定日/未排定日的摘要與提醒測試。
+- 同步更新 `docs/tasks/data-model.md` 與 `docs/tasks/api.md`。
+- 依序跑 `npx next typegen`、`npx tsc --noEmit`、`npm run lint`、`npm test` 驗證全過。
+
 ## 回報(Gemini 填寫)
 - 做了什麼(每個檔案一行):
 - 沒做什麼、為什麼:
