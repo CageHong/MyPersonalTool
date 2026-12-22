@@ -68,6 +68,12 @@ function HabitEditor({
   // 停止/重新開始的請求還沒回來時擋掉第二次:連點會變成「已停止時再停止」被伺服器拒絕。
   // 不停用按鈕:它就是焦點所在,停用會把焦點丟到 body
   const pausePendingRef = useRef(false)
+  // 星期鈕是「在目前的組合上切換一天」,連點時要以上一次點完的組合為準,不能用伺服器還沒回來的舊值,
+  // 否則後一下會蓋掉前一下。送出的是整個組合(絕對值),佇列照順序送,最後一下決定結果;
+  // 全部送完(重抓回來)後清掉,回到伺服器的值
+  const pendingMaskRef = useRef<number | null>(null)
+  const [pendingMask, setPendingMask] = useState<number | null>(null)
+  const pendingMaskWritesRef = useRef(0)
 
   const habitId = habit.id
   const errorId = (field: string) => `${errorIdPrefix}-${field}`
@@ -83,6 +89,19 @@ function HabitEditor({
       return next
     })
     return failure
+  }
+
+  async function toggleWeekday(bit: number) {
+    const next = (pendingMaskRef.current ?? habit.weekdays ?? 0) ^ bit
+    pendingMaskRef.current = next
+    setPendingMask(next)
+    pendingMaskWritesRef.current += 1
+    const failure = await saveField('weekdays', { weekdays: next })
+    pendingMaskWritesRef.current -= 1
+    if (failure !== null || pendingMaskWritesRef.current === 0) {
+      pendingMaskRef.current = null
+      setPendingMask(null)
+    }
   }
 
   const name = useDraft(habit.name, (value) => saveField('name', { name: value }))
@@ -209,7 +228,7 @@ function HabitEditor({
           >
             {WEEKDAY_TOGGLES.map((label, index) => {
               const bit = 1 << index
-              const mask = habit.weekdays ?? 0
+              const mask = pendingMask ?? habit.weekdays ?? 0
               const pressed = (mask & bit) !== 0
               const isLast = pressed && (mask & (mask - 1)) === 0
               return (
@@ -222,7 +241,7 @@ function HabitEditor({
                   aria-label={`週${label}`}
                   onClick={() => {
                     if (!isLast) {
-                      void saveField('weekdays', { weekdays: mask ^ bit })
+                      void toggleWeekday(bit)
                     }
                   }}
                 >
