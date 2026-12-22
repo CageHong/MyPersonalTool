@@ -12,6 +12,14 @@ export type HabitItem = {
   periodType: PeriodType
   // null = 紀錄型:只記次數,沒有達成、沒有 streak
   target: number | null
+  // 單位(顯示用,最多 10 字);null = 次數型
+  unit: string | null
+  // 每次 + / - 增減的量(>= 1)
+  step: number
+  // bitmask,bit 0 = 星期一 … bit 6 = 星期日;只有 weekdays 週期有值
+  weekdays: number | null
+  // 今天是否為排定日(非 weekdays 一律 true)
+  scheduledToday: boolean
   paused: boolean
   excludeFromSummary?: boolean
   progress: { count: number; target: number | null; achieved: boolean | null }
@@ -19,7 +27,7 @@ export type HabitItem = {
   streak: number | null
   // 本週期內有紀錄的日期與筆數,日期新的在前
   periodCounts: PeriodCount[]
-  // 全期的紀錄筆數
+  // 全期的量加總
   totalLogs: number
 }
 
@@ -27,6 +35,9 @@ export type HabitPatch = {
   name?: string
   periodType?: PeriodType
   target?: number | null
+  unit?: string | null
+  step?: number
+  weekdays?: number | null
   excludeFromSummary?: boolean
 }
 
@@ -41,20 +52,20 @@ export type CountStep = {
   writes: PeriodCount[]
 }
 
-// 從目前的筆數走 delta 步。+1 一律記在今天;-1 作用在本週期最近有紀錄的那天(第一筆),
-// 那天歸零就從清單消失,下一步作用在再前一天。本週期沒有紀錄時不再往下退。
+// 從目前的量走 delta 步(每步加減 step)。+1 一律記在今天;-1 作用在本週期最近有紀錄的那天(第一筆),
+// 不足一個 step 就歸零,不往前一天借;歸零後從清單消失,下一步作用在再前一天。本週期沒有紀錄時不再往下退。
 // 顯示與送出都用這裡的結果,不拿伺服器回來的舊值另外算,連按時兩者才不會分岔
-export function stepCounts(periodCounts: PeriodCount[], today: string, delta: number): CountStep {
+export function stepCounts(periodCounts: PeriodCount[], today: string, delta: number, step = 1): CountStep {
   const next = periodCounts.map((entry) => ({ ...entry }))
   const changed = new Map<string, number>()
 
-  for (let step = 0; step < Math.abs(delta); step += 1) {
+  for (let index = 0; index < Math.abs(delta); index += 1) {
     if (delta > 0) {
       // 本週期的日期都 <= today,今天有紀錄的話一定是第一筆
       if (next[0]?.date === today) {
-        next[0].count += 1
+        next[0].count += step
       } else {
-        next.unshift({ date: today, count: 1 })
+        next.unshift({ date: today, count: step })
       }
       changed.set(today, next[0].count)
     } else {
@@ -62,7 +73,7 @@ export function stepCounts(periodCounts: PeriodCount[], today: string, delta: nu
       if (latest === undefined) {
         break
       }
-      latest.count -= 1
+      latest.count = Math.max(0, latest.count - step)
       changed.set(latest.date, latest.count)
       if (latest.count === 0) {
         next.shift()
@@ -102,11 +113,16 @@ export type CircleModel =
       ratio: string | null
     }
 
-export function circleModel(count: number, target: number | null): CircleModel {
+export function circleModel(
+  count: number,
+  target: number | null,
+  step = 1,
+  unit: string | null = null,
+): CircleModel {
   if (target === null) {
     return { mode: 'record', count }
   }
-  if (target > MAX_CIRCLES) {
+  if (target > MAX_CIRCLES || unit !== null || step !== 1) {
     return { mode: 'number', count, target }
   }
   if (count < target) {
@@ -141,18 +157,36 @@ const STREAK_UNITS: Record<PeriodType, string> = {
   daily: '天',
   weekly: '週',
   monthly: '個月',
-  weekdays: '天',
+  weekdays: '次',
 }
 
 export const PERIOD_OPTIONS: { value: PeriodType; label: string }[] = [
   { value: 'daily', label: '每天' },
   { value: 'weekly', label: '每週' },
   { value: 'monthly', label: '每月' },
+  { value: 'weekdays', label: '指定星期幾' },
 ]
 
-// 本週期的進度:「本週 2/4」;紀錄型「今天 3 次」
-export function progressLabel(periodType: PeriodType, count: number, target: number | null): string {
+const WEEKDAY_LABELS = ['一', '二', '三', '四', '五', '六', '日']
+
+export function scheduleLabel(weekdays: number): string {
+  if (weekdays === 127) {
+    return '每天'
+  }
+  return WEEKDAY_LABELS.filter((_, index) => (weekdays & (1 << index)) !== 0).join('、')
+}
+
+// 本週期的進度:「本週 2/4」「今天 1250/2000 ml」;紀錄型「今天 3 次」「今天 300 ml」
+export function progressLabel(
+  periodType: PeriodType,
+  count: number,
+  target: number | null,
+  unit: string | null = null,
+): string {
   const period = PERIOD_LABELS[periodType]
+  if (unit !== null) {
+    return target === null ? `${period} ${count} ${unit}` : `${period} ${count}/${target} ${unit}`
+  }
   return target === null ? `${period} ${count} 次` : `${period} ${count}/${target}`
 }
 
@@ -161,7 +195,14 @@ export function streakLabel(periodType: PeriodType, streak: number): string {
 }
 
 // 整排圈圈的 aria-label:名稱加目前次數與目標
-export function countAriaLabel(name: string, periodType: PeriodType, count: number, target: number | null): string {
+export function countAriaLabel(
+  name: string,
+  periodType: PeriodType,
+  count: number,
+  target: number | null,
+  unit: string | null = null,
+): string {
   const period = PERIOD_LABELS[periodType]
-  return target === null ? `${name},${period} ${count} 次` : `${name},${period} ${count}/${target} 次`
+  const unitSuffix = unit ?? '次'
+  return target === null ? `${name},${period} ${count} ${unitSuffix}` : `${name},${period} ${count}/${target} ${unitSuffix}`
 }

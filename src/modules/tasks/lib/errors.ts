@@ -30,6 +30,9 @@ const DISPLAY_FIELDS = [
   'priority',
   'name',
   'target',
+  'unit',
+  'step',
+  'weekdays',
   'times',
   'date',
   'reminders',
@@ -49,9 +52,14 @@ const FIELD_MESSAGES: Record<string, string> = {
   'priority.invalid_value': '優先級只能是無、低、中、高',
   'name.required': '名稱不能空白',
   'target.invalid_value': '目標次數要是 1 以上的整數;留空代表只記錄次數',
+  'unit.invalid_value': '單位最多 10 個字',
+  'step.invalid_value': '每次增減要是 1 以上的整數',
+  'weekdays.required': '請至少選一天',
+  'weekdays.invalid_value': '星期格式不正確',
   'times.out_of_order': '順序不對,必須是早上 < 下午 < 晚上',
   'date.invalid_format': '日期格式不正確,要像 2026-09-18',
   'date.in_past': '提醒時間已經過了,請選未來的時間',
+  'date.not_scheduled': '今天沒有排定',
   'reminders.too_many': '最多只能設 5 則提醒',
   'daysBefore.invalid_value': '提前天數不正確',
   'kind.invalid_value': '提醒類型不正確',
@@ -140,14 +148,20 @@ export function projectTodoIssueMessage(reason: ProjectTodoIssueReason | string)
 }
 
 // 習慣計數失敗:畫面已經從樂觀值還原成伺服器上的次數,訊息要講明,不能靜靜還原。
-// 400 多半是習慣剛被停止(停止中不能記錄)或畫面不是最新的
-export function habitCountMessage(code: GeneralCode): string {
+// 400 多半是習慣剛被停止(停止中不能記錄)、未排定日或畫面不是最新的
+export function habitCountMessage(failure: GeneralCode | ApiError): string {
+  if (typeof failure !== 'string') {
+    if (failure.kind === 'fields' && failure.fields.date === 'not_scheduled') {
+      return '這次記錄沒有存進去(今天沒有排定),次數已還原成伺服器上的值'
+    }
+    return habitCountMessage(failure.kind === 'general' ? failure.code : 'VALIDATION_FAILED')
+  }
   const reason =
-    code === 'VALIDATION_FAILED'
+    failure === 'VALIDATION_FAILED'
       ? '這次記錄沒有存進去(習慣可能已停止)'
-      : code === 'NOT_FOUND'
+      : failure === 'NOT_FOUND'
         ? '這次記錄沒有存進去(習慣可能已被刪除)'
-        : `這次記錄沒有存進去:${generalMessage(code)}`
+        : `這次記錄沒有存進去:${generalMessage(failure)}`
   return `${reason},次數已還原成伺服器上的值`
 }
 

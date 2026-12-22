@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { circleModel, countOf, stepCounts, type CircleModel } from './habitView'
+import {
+  circleModel,
+  countOf,
+  PERIOD_OPTIONS,
+  progressLabel,
+  scheduleLabel,
+  stepCounts,
+  streakLabel,
+  type CircleModel,
+} from './habitView'
 
 const TODAY = '2026-09-19'
 
@@ -137,5 +146,82 @@ describe('stepCounts', () => {
     const counts = [{ date: TODAY, count: 1 }]
     stepCounts(counts, TODAY, 1)
     assert.deepEqual(counts, [{ date: TODAY, count: 1 }])
+  })
+})
+
+// ---- 量與指定星期幾(decisions §6j「量與指定星期幾」) ----
+
+describe('stepCounts with a step', () => {
+  test('+ adds one step to today', () => {
+    const result = stepCounts([{ date: TODAY, count: 250 }], TODAY, 1, 250)
+    assert.deepEqual(result.periodCounts, [{ date: TODAY, count: 500 }])
+    assert.deepEqual(result.writes, [{ date: TODAY, count: 500 }])
+  })
+
+  test('− removes one step from the latest day, floored at zero, without spilling into the day before', () => {
+    const counts = [
+      { date: TODAY, count: 100 },
+      { date: '2026-09-18', count: 500 },
+    ]
+    const once = stepCounts(counts, TODAY, -1, 250)
+    assert.deepEqual(once.periodCounts, [{ date: '2026-09-18', count: 500 }])
+    assert.deepEqual(once.writes, [{ date: TODAY, count: 0 }])
+    const twice = stepCounts(counts, TODAY, -2, 250)
+    assert.deepEqual(twice.periodCounts, [{ date: '2026-09-18', count: 250 }])
+  })
+
+  test('step defaults to 1', () => {
+    assert.deepEqual(stepCounts([], TODAY, 2).periodCounts, [{ date: TODAY, count: 2 }])
+  })
+})
+
+describe('circleModel with unit and step', () => {
+  test('circles only for plain counts: no unit and step 1', () => {
+    assert.equal(circleModel(1, 4, 1, null).mode, 'circles')
+    assert.deepEqual(circleModel(500, 2000, 250, 'ml'), { mode: 'number', count: 500, target: 2000 })
+    assert.deepEqual(circleModel(1, 4, 1, 'km'), { mode: 'number', count: 1, target: 4 })
+    assert.deepEqual(circleModel(2, 4, 2, null), { mode: 'number', count: 2, target: 4 })
+  })
+
+  test('record habits stay record', () => {
+    assert.deepEqual(circleModel(300, null, 100, 'ml'), { mode: 'record', count: 300 })
+  })
+})
+
+describe('progressLabel with a unit', () => {
+  test('appends the unit', () => {
+    assert.equal(progressLabel('daily', 1250, 2000, 'ml'), '今天 1250/2000 ml')
+    assert.equal(progressLabel('daily', 300, null, 'ml'), '今天 300 ml')
+  })
+
+  test('without a unit it is unchanged', () => {
+    assert.equal(progressLabel('weekly', 2, 4), '本週 2/4')
+    assert.equal(progressLabel('daily', 3, null, null), '今天 3 次')
+  })
+})
+
+describe('scheduleLabel', () => {
+  test('lists the days Monday first', () => {
+    // bit 0 = 星期一
+    assert.equal(scheduleLabel((1 << 0) | (1 << 2) | (1 << 4)), '一、三、五')
+    assert.equal(scheduleLabel(1 << 6), '日')
+    assert.equal(scheduleLabel(127), '每天')
+  })
+})
+
+describe('PERIOD_OPTIONS', () => {
+  test('offers weekdays', () => {
+    assert.deepEqual(
+      PERIOD_OPTIONS.map((option) => option.value),
+      ['daily', 'weekly', 'monthly', 'weekdays'],
+    )
+    assert.equal(PERIOD_OPTIONS[3].label, '指定星期幾')
+  })
+})
+
+describe('streakLabel for weekdays', () => {
+  test('counts scheduled days as times, not days', () => {
+    assert.equal(streakLabel('weekdays', 3), '連續 3 次')
+    assert.equal(streakLabel('daily', 3), '連續 3 天')
   })
 })

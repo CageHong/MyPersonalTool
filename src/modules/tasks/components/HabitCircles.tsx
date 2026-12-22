@@ -9,6 +9,9 @@ type Props = {
   periodType: PeriodType
   count: number
   target: number | null
+  step: number
+  unit: string | null
+  disabled?: boolean
   onStep: (delta: 1 | -1) => void
 }
 
@@ -17,26 +20,47 @@ function stopSelect(event: MouseEvent) {
   event.stopPropagation()
 }
 
-export default function HabitCircles({ name, periodType, count, target, onStep }: Props) {
-  const model = circleModel(count, target)
-  const label = countAriaLabel(name, periodType, count, target)
+export default function HabitCircles({
+  name,
+  periodType,
+  count,
+  target,
+  step,
+  unit,
+  disabled = false,
+  onStep,
+}: Props) {
+  const model = circleModel(count, target, step, unit)
+  const label = countAriaLabel(name, periodType, count, target, unit)
 
   // 紀錄型:次數加 +,沒有退回
   if (model.mode === 'record') {
     return (
       <span className={styles.numbers} onClick={stopSelect}>
-        <span className={styles.count}>{model.count} 次</span>
-        <button type="button" className={styles.stepButton} onClick={() => onStep(1)} aria-label={`${label},記一次`}>
+        <span className={styles.count}>
+          {model.count} {unit ?? '次'}
+        </span>
+        <button
+          type="button"
+          className={styles.stepButton}
+          onClick={() => {
+            if (!disabled) {
+              onStep(1)
+            }
+          }}
+          aria-disabled={disabled || undefined}
+          aria-label={`${label},記一次`}
+        >
           +
         </button>
       </span>
     )
   }
 
-  // 目標超過圈圈上限:數字加 −/+。count 0 時 − 什麼都不做;不用 disabled(寫入期間不停用控制項的同一個理由:
-  // 焦點會掉到 body),以 aria-disabled 告知並拿掉 pointer
+  // 目標超過圈圈上限(或有單位/step > 1):數字加 −/+。count 0 或未排定時不動作;
+  // 不用 disabled(寫入期間不停用控制項的同一個理由:焦點會掉到 body),以 aria-disabled 告知並拿掉 pointer
   if (model.mode === 'number') {
-    const canUndo = model.count > 0
+    const canUndo = !disabled && model.count > 0
     return (
       <span className={styles.numbers} onClick={stopSelect}>
         <button
@@ -54,8 +78,19 @@ export default function HabitCircles({ name, periodType, count, target, onStep }
         </button>
         <span className={styles.count}>
           {model.count}/{model.target}
+          {unit ? ` ${unit}` : ''}
         </span>
-        <button type="button" className={styles.stepButton} onClick={() => onStep(1)} aria-label={`${label},記一次`}>
+        <button
+          type="button"
+          className={styles.stepButton}
+          onClick={() => {
+            if (!disabled) {
+              onStep(1)
+            }
+          }}
+          aria-disabled={disabled || undefined}
+          aria-label={`${label},記一次`}
+        >
           +
         </button>
       </span>
@@ -65,6 +100,9 @@ export default function HabitCircles({ name, periodType, count, target, onStep }
   // 圈圈:整排一個 tab stop,圈圈本身不可聚焦(內部不需要移動焦點)。
   // 圈圈是 span 不是 button:button 聚焦後按空白鍵會同時觸發它自己與整排的動作
   function handleKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (disabled) {
+      return
+    }
     if (event.key === ' ' || event.key === 'Enter') {
       event.preventDefault()
       onStep(1)
@@ -77,7 +115,7 @@ export default function HabitCircles({ name, periodType, count, target, onStep }
   }
 
   function clickable(delta: CircleDelta) {
-    return delta === null ? undefined : () => onStep(delta)
+    return disabled || delta === null ? undefined : () => onStep(delta)
   }
 
   return (
@@ -85,6 +123,7 @@ export default function HabitCircles({ name, periodType, count, target, onStep }
       role="group"
       tabIndex={0}
       aria-label={label}
+      aria-disabled={disabled || undefined}
       className={styles.group}
       onKeyDown={handleKeyDown}
       onClick={stopSelect}
@@ -94,7 +133,7 @@ export default function HabitCircles({ name, periodType, count, target, onStep }
           <span
             key={index}
             // pending 沒有自己的 class:沿用 .circle 的淡框
-            className={`${styles.circle} ${styles[circle.state] ?? ''} ${circle.delta === null ? '' : styles.clickable}`}
+            className={`${styles.circle} ${styles[circle.state] ?? ''} ${!disabled && circle.delta !== null ? styles.clickable : ''}`}
             onClick={clickable(circle.delta)}
           />
         ))}
@@ -103,27 +142,33 @@ export default function HabitCircles({ name, periodType, count, target, onStep }
         <>
           {/* 滿額收合:大勾。沒有超額時點了退一步、展開回圈圈;有超額時不可點,要從右邊一顆一顆退 */}
           <span
-            className={`${styles.check} ${model.checkDelta === null ? '' : styles.clickable}`}
+            className={`${styles.check} ${!disabled && model.checkDelta !== null ? styles.clickable : ''}`}
             onClick={clickable(model.checkDelta)}
             // 不用 disabled(同 target > 6 的 −):aria-disabled 加上沒有 pointer
-            aria-disabled={model.checkDelta === null || undefined}
+            aria-disabled={disabled || model.checkDelta === null || undefined}
           />
           {model.overflowAs === 'circles' ? (
             Array.from({ length: model.overflow }, (_, index) => (
               <span
                 key={index}
-                className={`${styles.circle} ${styles.overflow} ${index === model.overflow - 1 ? styles.clickable : ''}`}
-                onClick={index === model.overflow - 1 ? () => onStep(-1) : undefined}
+                className={`${styles.circle} ${styles.overflow} ${!disabled && index === model.overflow - 1 ? styles.clickable : ''}`}
+                onClick={!disabled && index === model.overflow - 1 ? () => onStep(-1) : undefined}
               />
             ))
           ) : (
             // 超額超過三顆:+N,點它退一步(同最後一顆超額圈圈)
-            <span className={`${styles.overflowCount} ${styles.clickable}`} onClick={() => onStep(-1)}>
+            <span
+              className={`${styles.overflowCount} ${!disabled ? styles.clickable : ''}`}
+              onClick={!disabled ? () => onStep(-1) : undefined}
+            >
               +{model.overflow}
             </span>
           )}
           {/* 小圈圈:超額 +1 */}
-          <span className={`${styles.circle} ${styles.small} ${styles.clickable}`} onClick={() => onStep(1)} />
+          <span
+            className={`${styles.circle} ${styles.small} ${!disabled ? styles.clickable : ''}`}
+            onClick={!disabled ? () => onStep(1) : undefined}
+          />
           {model.ratio !== null && <span className={styles.ratio}>{model.ratio}</span>}
         </>
       )}
