@@ -44,6 +44,7 @@
 | POST | `/api/tasks/habits` | 建立 `{ name, periodType, target?, unit?, step?, weekdays?, excludeFromSummary? }`;成功 201 |
 | PATCH | `/api/tasks/habits/:habitId` | 部分更新 `{ name?, periodType?, target?, unit?, step?, weekdays?, excludeFromSummary? }` |
 | DELETE | `/api/tasks/habits/:habitId` | 硬刪除,連同 log、設定歷史、停止區間 |
+| GET | `/api/tasks/habits/:habitId/history?from=&to=` | 單一習慣的歷史 `{ startedOn, days, periods, achieved, counted, longestStreak }`(兩端都含,最多 371 天;`to` 可以晚於今天)。`days` 每筆 `{ date, count, target, status, level }`、`periods` 每筆 `{ periodType, start, end, count, target, status }`,值的意思見 `src/modules/tasks/lib/habitHistory.ts`;規則見 decisions §6m |
 | POST | `/api/tasks/habits/:habitId/logs` | 記一次 `{ date }`(`amount = 1`);成功 201 |
 | PUT | `/api/tasks/habits/:habitId/logs?date=YYYY-MM-DD` | 把該日期總量設成 `{ count }`(絕對值),回 `{ date, count }`;依 `step` 拆補或從最新筆刪除重補,`count: 0` 是清空。UI 的計數一律走這裡 |
 | DELETE | `/api/tasks/habits/:habitId/logs?date=YYYY-MM-DD` | 刪該日期最新的一筆;日期放 query string,不放 body |

@@ -11,6 +11,8 @@ import {
   type HabitProgress,
   type PeriodType,
 } from '../lib/habit'
+import { diffDays } from '../lib/date'
+import { historyOf, type HabitHistory } from '../lib/habitHistory'
 import { NotFoundError, ValidationError } from './errors'
 import { isCalendarDate } from './validation'
 
@@ -381,6 +383,36 @@ export function setLogCount(
       tx.insert(habitLog).values(rows).run()
     }
     return { date, count }
+  })
+}
+
+// 一次最多查這麼多天(53 週):畫面一次只顯示 18 週,上限只是擋掉不合理的範圍
+const MAX_HISTORY_DAYS = 371
+
+// 單一習慣在 from 到 to(兩端都含)的歷史(decisions §6m)。to 可以晚於今天:格子圖要畫完整的一週
+export function getHabitHistory(id: number, from: string, to: string, today: string): HabitHistory {
+  const fields: Record<string, string> = {}
+  if (!isCalendarDate(from)) {
+    fields.from = 'invalid_format'
+  }
+  if (!isCalendarDate(to)) {
+    fields.to = 'invalid_format'
+  }
+  if (Object.keys(fields).length === 0 && (from > to || diffDays(from, to) >= MAX_HISTORY_DAYS)) {
+    fields.to = 'invalid_value'
+  }
+  if (Object.keys(fields).length > 0) {
+    throw new ValidationError(fields)
+  }
+
+  selectHabit(db, id)
+  return historyOf({
+    logs: db.select().from(habitLog).where(eq(habitLog.habitId, id)).all(),
+    settingsHistory: db.select().from(habitSettingsHistory).where(eq(habitSettingsHistory.habitId, id)).all(),
+    pauses: db.select().from(habitPause).where(eq(habitPause.habitId, id)).all(),
+    from,
+    to,
+    today,
   })
 }
 

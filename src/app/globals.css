@@ -136,6 +136,10 @@
   --habit-circle-size: 1rem;
   --habit-check-size: 1.5rem;
   --habit-circle-small-size: 0.75rem;
+  /* 格子圖:18 週要放得進右欄的最小寬度 */
+  --habit-cell-size: 0.625rem;
+  --habit-cell-gap: 2px;
+  --habit-cell-radius: 2px;
 
   /* =========================================================================
      第二層:語意
@@ -188,6 +192,15 @@
   --color-habit-next: var(--palette-stone-deep);
   --color-habit-pending: var(--palette-tan);
   --color-habit-overflow: var(--palette-stone-deep);
+
+  /* ---- 習慣的格子圖 ----
+     1–4 由淺到深,4 = 達標;沒做到是空心框,停止中用斜線,今天另加外框 */
+  --color-habit-level-1: var(--palette-tan);
+  --color-habit-level-2: var(--palette-stone);
+  --color-habit-level-3: var(--palette-stone-deep);
+  --color-habit-level-4: var(--palette-charcoal);
+  --color-habit-cell-border: var(--palette-tan);
+  --color-habit-cell-today: var(--palette-rust);
 
   /* ---- checklist ---- */
   /* 已勾項目留在原位,文字淡化加刪除線;和已完成任務同色,名字分開以便各自調 */

@@ -2368,6 +2368,7 @@ export default function ThreeColumnLayout() {
             <HabitDetail
               key={selectedHabit?.id ?? 'empty'}
               habit={selectedHabit}
+              revision={habits}
               today={today}
               onUpdate={handleUpdateHabit}
               onTogglePause={handleTogglePause}

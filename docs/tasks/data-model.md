@@ -193,7 +193,7 @@
 
 ## 習慣
 
-習慣是配額(每週期做幾次),和重複任務(日曆規則)是兩個獨立實體,不共用表(理由見 `docs/tasks/decisions.md` §6b)。純函式在 `src/modules/tasks/lib/habit.ts`(`periodStart`、`settingsAt`、`progressOf`、`streakOf`),業務邏輯在 `src/modules/tasks/server/habits.ts`。
+習慣是配額(每週期做幾次),和重複任務(日曆規則)是兩個獨立實體,不共用表(理由見 `docs/tasks/decisions.md` §6b)。純函式在 `src/modules/tasks/lib/habit.ts`(`periodStart`、`settingsAt`、`progressOf`、`streakOf`)與 `src/modules/tasks/lib/habitHistory.ts`(`historyOf`,格子圖用),業務邏輯在 `src/modules/tasks/server/habits.ts`。
 
 ### `habit`
 

@@ -1,0 +1,147 @@
+.history {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.heading {
+  color: var(--color-field-label);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.pager {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.page {
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-button-border);
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.page[aria-disabled='true'] {
+  color: var(--color-habit-cell-border);
+  cursor: default;
+}
+
+/* 右欄拖到很窄時只有圖自己橫向捲動;留白讓焦點外框不被裁掉 */
+.scroller {
+  overflow-x: auto;
+  padding: var(--space-1);
+}
+
+/* 標頭與格子共用同一組欄寬,才會上下對齊 */
+.months,
+.row {
+  display: grid;
+  grid-template-columns: var(--space-3) repeat(18, var(--habit-cell-size));
+  gap: var(--habit-cell-gap);
+}
+
+.months {
+  list-style: none;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+
+/* 月份比一欄寬,往右蓋過後面幾欄 */
+.month {
+  overflow: visible;
+  white-space: nowrap;
+  width: 0;
+}
+
+.verdict {
+  text-align: center;
+  cursor: default;
+}
+
+.grid {
+  display: grid;
+  gap: var(--habit-cell-gap);
+}
+
+.weekday {
+  height: var(--habit-cell-size);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--habit-cell-size);
+}
+
+.cell {
+  width: var(--habit-cell-size);
+  height: var(--habit-cell-size);
+  border: 1px solid var(--color-habit-cell-border);
+  border-radius: var(--habit-cell-radius);
+}
+
+.blank {
+  border-color: transparent;
+}
+
+/* 沒有排定:中間一點,跟空心的「沒做到」分開 */
+.unscheduled {
+  border-color: transparent;
+  background: radial-gradient(circle, var(--color-habit-cell-border) 20%, transparent 25%);
+}
+
+.paused {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--color-habit-cell-border) 0 1px,
+    transparent 1px 3px
+  );
+}
+
+.level1 {
+  border-color: transparent;
+  background: var(--color-habit-level-1);
+}
+
+.level2 {
+  border-color: transparent;
+  background: var(--color-habit-level-2);
+}
+
+.level3 {
+  border-color: transparent;
+  background: var(--color-habit-level-3);
+}
+
+.level4 {
+  border-color: transparent;
+  background: var(--color-habit-level-4);
+}
+
+.today {
+  border-color: var(--color-habit-cell-today);
+}
+
+.detail,
+.stats {
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
+}
+
+.stats {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.error {
+  color: var(--color-error-text);
+  font-size: var(--text-sm);
+}

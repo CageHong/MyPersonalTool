@@ -1,5 +1,6 @@
 import { useId, useRef, useState } from 'react'
 import ConfirmDialog from './ConfirmDialog'
+import HabitHistory from './HabitHistory'
 import ReminderEditor from './ReminderEditor'
 import { fieldMessage, type ApiError, type FieldErrors } from '@/modules/tasks/lib/errors'
 import { weekdayBit } from '@/modules/tasks/lib/habit'
@@ -11,6 +12,8 @@ import styles from './HabitDetail.module.css'
 // ThreeColumnLayout 以 key={habit.id} 掛載:換習慣時草稿、錯誤、確認彈窗隨卸載清除
 type Props = {
   habit: HabitItem | undefined
+  // 習慣每次重抓都是新的參照;格子圖靠它知道紀錄或設定變了
+  revision: unknown
   today: string
   onUpdate: (id: number, patch: HabitPatch) => Promise<ApiError | null>
   onTogglePause: (habit: HabitItem) => Promise<ApiError | null>
@@ -53,6 +56,7 @@ export default function HabitDetail({ habit, ...handlers }: Props) {
 // 拆出來讓 hook 與欄位的閉包都拿到確定存在的 habit
 function HabitEditor({
   habit,
+  revision,
   today,
   onUpdate,
   onTogglePause,
@@ -327,6 +331,8 @@ function HabitEditor({
         </p>
         {fieldError('target')}
       </div>
+
+      <HabitHistory habit={habit} revision={revision} today={today} />
 
       <div className={styles.stats}>
         <span>
