@@ -47,9 +47,11 @@ if [[ "$DRY_RUN" == "true" ]]; then
   echo "=== [dry-run] deploy steps ==="
   echo "1. Verify git branch is 'main' and working tree is clean"
   echo "2. npm test"
+  echo "   npm run notify:build -- --outfile=.notify-prod/notify.next.cjs"
   echo "3. launchctl bootout \"$SERVICE_TARGET\" 2>/dev/null || true"
   echo "4. PERSONAL_TOOLS_DATA_DIR=\"$PROD_DATA_DIR\" npm run tasks:db:migrate"
   echo "   PERSONAL_TOOLS_DATA_DIR=\"$PROD_DATA_DIR\" npm run finance:db:migrate"
+  echo "   mv .notify-prod/notify.next.cjs .notify-prod/notify.cjs"
   echo "5. NODE_ENV=production NEXT_DIST_DIR=\"$PROD_DIST_DIR\" PERSONAL_TOOLS_DATA_DIR=\"$PROD_DATA_DIR\" npm run build"
   echo "6. launchctl bootstrap \"$GUI_DOMAIN\" \"$PLIST_PATH\""
   exit 0
@@ -72,6 +74,13 @@ if ! npm test; then
   exit 1
 fi
 
+# 通知 runner 的成品先建在旁邊，這裡失敗不影響正式版；資料庫 migrate 完才換上（第 4 步）
+NOTIFY_DIR="$REPO_DIR/.notify-prod"
+if ! npm run notify:build -- --outfile="$NOTIFY_DIR/notify.next.cjs"; then
+  echo "ERROR: deploy 失敗於第 2 步（notify:build 失敗；正式版保持原狀）" >&2
+  exit 1
+fi
+
 echo "[3/6] 停止正式版服務..."
 launchctl bootout "$SERVICE_TARGET" 2>/dev/null || true
 
@@ -82,6 +91,12 @@ if ! PERSONAL_TOOLS_DATA_DIR="$PROD_DATA_DIR" npm run tasks:db:migrate; then
 fi
 if ! PERSONAL_TOOLS_DATA_DIR="$PROD_DATA_DIR" npm run finance:db:migrate; then
   echo "ERROR: deploy 失敗於第 4 步（finance:db:migrate 失敗）。正式版已維持停止，請修正問題後重新執行 npm run deploy。" >&2
+  exit 1
+fi
+
+# 資料庫已是新版，通知 runner 立刻換成同一版（同資料夾 mv 是原子操作）；後面的 build 失敗也不影響通知
+if ! mv "$NOTIFY_DIR/notify.next.cjs" "$NOTIFY_DIR/notify.cjs"; then
+  echo "ERROR: deploy 失敗於第 4 步（更換通知 runner 成品失敗）。正式版已維持停止，請修正問題後重新執行 npm run deploy。" >&2
   exit 1
 fi
 

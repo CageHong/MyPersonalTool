@@ -132,7 +132,8 @@
 | 一個 tick:對每個工具取到期通知 → 逐則交給 `sendNotification` → 送成功的才 `markSent`;一則失敗不影響其他則 | 「已送」由工具記,平台不存狀態(本節第二列) |
 | 送失敗不標記,下一個 tick 自然重試,不設重試上限 | 失敗多半是網路;補送窗口(由工具決定)過了就不會再送,不會無限重試 |
 | 每小時的 :00、:15、:30、:45 執行,用 launchd `StartCalendarInterval`(四個 `Minute`),加 `RunAtLoad`;plist 照 `deploy/macos/*.plist.template` 的範本機制另加一份(2026-11-22 由原定的每 5 分鐘 `StartInterval` 改) | §9 已定;網頁與 runner 互相獨立。`StartInterval` 在 Mac 睡眠時錯過的那次不會補跑;`StartCalendarInterval` 錯過的會在醒來時合併補跑一次(`man launchd.plist`),等於「一醒來就檢查」。對齊時鐘也讓整點的摘要準時送出,其他時刻的提醒最多晚 15 分鐘 |
-| runner 直接執行 repo 裡的原始碼,不像網頁跑 deploy 時 build 的成品;接受「主 repo 切到別的分支時,runner 跑的是那個分支」,寫進 `deploy/macos/README.md` | 開發多半在獨立 worktree,主 repo 很少離開 main;跑錯分支頂多讓通知失敗,下一個 tick 會重送。另做 runner 的成品會讓 deploy 多一步,不值得 |
+| ~~runner 直接執行 repo 裡的原始碼,不像網頁跑 deploy 時 build 的成品;接受「主 repo 切到別的分支時,runner 跑的是那個分支」,寫進 `deploy/macos/README.md`~~ | ~~開發多半在獨立 worktree,主 repo 很少離開 main;跑錯分支頂多讓通知失敗,下一個 tick 會重送。另做 runner 的成品會讓 deploy 多一步,不值得~~(2026-12-30 推翻,見下一列) |
+| runner 跑 deploy 時用 esbuild 打包的成品(`.notify-prod/notify.cjs`),跟網頁一起換版:migrate 之前先打包,migrate 成功後立刻換上;成品不存在時退回原始碼並寫 WARNING(2026-12-30) | 原本以為只有切分支才會跑錯版本、下一個 tick 會自己好。實際上含 migration 的功能合併進 `main` 後沒馬上 deploy,原始碼會讀到正式資料庫還沒有的欄位,每個 tick 都失敗:2026-12-22 到 12-30 通知全停 |
 | 時間一律用這台機器的本地時間 | 個人工具,只有一個時區 |
 
 

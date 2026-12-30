@@ -21,6 +21,7 @@
     "finance:import-statement": "tsx src/modules/finance/tools/import-statement.ts",
     "notify:test": "tsx src/platform/notify/test-cli.ts",
     "notify:tick": "tsx src/jobs/notify-cli.ts",
+    "notify:build": "esbuild src/jobs/notify-cli.ts --bundle --platform=node --target=node22 --format=cjs --external:better-sqlite3 --log-level=warning",
     "deploy": "bash deploy/macos/deploy.sh",
     "deploy:install": "bash deploy/macos/install.sh",
     "deploy:uninstall": "bash deploy/macos/uninstall.sh"
@@ -41,6 +42,7 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "drizzle-kit": "^0.31.10",
+    "esbuild": "^0.25.12",
     "eslint": "^9",
     "eslint-config-next": "16.3.4",
     "tsx": "^4.23.13",

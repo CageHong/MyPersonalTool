@@ -16,6 +16,7 @@
 # next.js
 /.next/
 /.next-prod/
+/.notify-prod/
 /out/
 
 # production

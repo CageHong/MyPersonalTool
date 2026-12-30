@@ -5,4 +5,11 @@
 # NODE_BIN 與工作目錄由 plist 提供（install.sh 產生）。
 set -eu
 REPO_DIR="${0:A:h:h:h:h}"
+# 跑 deploy 產生的成品，不跑原始碼：main 合併了還沒 deploy 的 migration 時，原始碼會讀到正式資料庫還沒有的欄位
+BUNDLE="$REPO_DIR/.notify-prod/notify.cjs"
+if [[ -f "$BUNDLE" ]]; then
+  exec "$NODE_BIN" "$BUNDLE"
+fi
+# 還沒 deploy 過（或成品被刪掉）時退回原始碼，通知不中斷
+echo "WARNING: 找不到 $BUNDLE，改跑原始碼；請執行 npm run deploy" >&2
 exec "$NODE_BIN" "$REPO_DIR/node_modules/tsx/dist/cli.mjs" "$REPO_DIR/src/jobs/notify-cli.ts"

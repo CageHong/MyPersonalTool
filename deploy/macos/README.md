@@ -4,11 +4,11 @@
 
 - 正式版跑在 `http://localhost:3100`，建置輸出在 `.next-prod/`，由 `launchd` 管理（登入自動啟動、當掉自動重開）。
 - 開發版照常使用 `npm run dev`（`http://localhost:3000`，使用預設 `.next/`），兩者可同時運行不互相覆寫。
-- 通知 runner（`com.personal-tools.notify`）為獨立 job，透過 `StartCalendarInterval` 每 15 分鐘（每小時 `:00`、`:15`、`:30`、`:45`）與登入時（`RunAtLoad`）執行一次 `src/jobs/notify-cli.ts`，Mac 睡眠期間錯過的話會在醒來時補跑一次。
+- 通知 runner（`com.personal-tools.notify`）為獨立 job，透過 `StartCalendarInterval` 每 15 分鐘（每小時 `:00`、`:15`、`:30`、`:45`）與登入時（`RunAtLoad`）執行一次通知程式，Mac 睡眠期間錯過的話會在醒來時補跑一次。
 
 > **啟動腳本**：plist 的 `ProgramArguments` 不直接寫 `node`，而是 `deploy/macos/bin/web-start` 與 `bin/notify-tick`；腳本用 plist 帶入的 `NODE_BIN` 去 `exec` node。原因是 macOS 的背景項目管理（BTM）用第一個執行檔辨識背景項目，兩個 job 共用同一個 `node` 時，notify 每次執行都會跳「已加入背景項目」通知（`docs/platform/decisions.md` §9）。
 
-> **注意（notify 直接執行原始碼）**：`com.personal-tools.notify` 由 `launchd` 直接以 `tsx` 執行安裝時指定的 repo 目錄裡的原始碼，不像網頁跑 `.next-prod/` 建置結果。若在該 repo 目錄切換到其他分支，下一次排程就會執行該分支的程式（平常建議在獨立 worktree 開發，或先以 `launchctl bootout` 暫停 notify）。
+> **notify 跑的是成品**：`com.personal-tools.notify` 執行 `.notify-prod/notify.cjs`，由 `npm run deploy` 打包，跟網頁一樣只有 deploy 才會換版；合併進 `main` 但還沒 deploy 的程式不會影響通知。成品不存在時退回執行原始碼，並在 `notify.stderr.log` 寫一行 WARNING。啟動腳本 `bin/notify-tick` 本身仍直接從 repo 執行。
 
 ## 安裝
 
@@ -41,9 +41,9 @@ npm run deploy
 
 步驟依序為：
 1. 確認在 `main` 且工作區乾淨
-2. 執行 `npm test`
+2. 執行 `npm test`，並把通知 runner 打包成 `.notify-prod/notify.next.cjs`
 3. 停止正式版服務
-4. 套用 `tasks` 與 `finance` 的資料庫 migration（讀取 plist 內的 `PERSONAL_TOOLS_DATA_DIR`）
+4. 套用 `tasks` 與 `finance` 的資料庫 migration（讀取 plist 內的 `PERSONAL_TOOLS_DATA_DIR`），成功後換上新的通知 runner（`.notify-prod/notify.cjs`）
 5. 以 `NODE_ENV=production` 與 plist 內的 `NEXT_DIST_DIR`（`.next-prod`）執行 `npm run build`
 6. 重新啟動正式版服務
 
