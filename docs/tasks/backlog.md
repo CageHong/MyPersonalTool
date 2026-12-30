@@ -13,7 +13,7 @@
 3. 標籤(多對多,牽動左欄篩選與分組)、目標(§6e)
 4. 排程視圖 C1–C3(§6c)
 
-習慣的量與指定星期幾(§6j)2026-12-22 合併進 main(AG 卡 `done/habits-amount-weekdays-backend.md`、`done/habits-amount-weekdays-ui.md`;正式版尚未 deploy)。
+習慣的量與指定星期幾(§6j)2026-12-22 合併進 main(AG 卡 `done/habits-amount-weekdays-backend.md`、`done/habits-amount-weekdays-ui.md`;2026-12-30 上線)。
 
 專案待辦掃描第一版唯讀(§6l)2026-11-29 上線(AG 卡 `done/tasks-project-todos-backend.md`、`done/tasks-project-todos-ui.md`)。
 
