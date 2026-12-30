@@ -155,7 +155,7 @@ function HabitEditor({
       <ConfirmDialog
         open={confirmingId === habit.id}
         title="刪除習慣?"
-        description={`「${habit.name}」與它的 ${habit.totalLogs} 筆紀錄會一併刪除,無法復原。要保留紀錄請改用停止。`}
+        description={`「${habit.name}」與它全期累計 ${habit.totalLogs} ${habit.unit ?? '次'}的紀錄會一併刪除,無法復原。要保留紀錄請改用停止。`}
         confirmLabel="刪除"
         onConfirm={async () => {
           await onDelete(habitId)
