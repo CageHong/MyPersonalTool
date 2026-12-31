@@ -15,6 +15,8 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation'
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
 import CategoryColumn from './CategoryColumn'
+import GoalDetail from './GoalDetail'
+import GoalList from './GoalList'
 import HabitBlock from './HabitBlock'
 import HabitDetail from './HabitDetail'
 import HabitList from './HabitList'
@@ -50,6 +52,7 @@ import { useToday } from '@/modules/tasks/lib/useToday'
 import {
   folderMessage,
   generalMessage,
+  goalMessage,
   habitCountMessage,
   habitMessage,
   listMessage,
@@ -92,6 +95,7 @@ import {
   type SidebarHover,
   type SidebarItemRef,
 } from '@/modules/tasks/lib/sidebarDrop'
+import type { Goal, GoalPatch } from '@/modules/tasks/lib/goals'
 import { applyCounts } from '@/modules/tasks/lib/habitHistory'
 import { countOf, stepCounts, stepDayCounts, type HabitItem, type HabitPatch, type PeriodCount } from '@/modules/tasks/lib/habitView'
 import {
@@ -118,6 +122,10 @@ function toGeneralMessage(failure: ApiError): string | null {
 }
 
 // 習慣的一般寫入失敗;欄位錯誤由右欄的欄位自己畫
+function toGoalMessage(failure: ApiError): string | null {
+  return failure.kind === 'general' ? goalMessage(failure.code) : null
+}
+
 function toHabitMessage(failure: ApiError): string | null {
   return failure.kind === 'general' ? habitMessage(failure.code) : null
 }
@@ -288,6 +296,10 @@ export default function ThreeColumnLayout() {
   const [countOverrides, setCountOverrides] = useState<ReadonlyMap<number, PeriodCount[]>>(new Map())
   const pendingCountsRef = useRef(new Map<number, number>())
 
+  // 目標:伺服器的資料整份替換(同任務)。進入目標視圖才抓
+  const [goals, setGoals] = useState<Goal[]>([])
+  const [goalsLoading, setGoalsLoading] = useState(true)
+
   const [notificationSettings, setNotificationSettings] = useState<NotificationSettings>(
     DEFAULT_NOTIFICATION_SETTINGS,
   )
@@ -403,6 +415,11 @@ export default function ThreeColumnLayout() {
   const selectedHabit =
     view === 'habits' ? displayHabits.find((habit) => habit.id === selectedHabitId) : undefined
 
+  // 目標視圖的選取:?view=goals&goal=ID,規則同習慣
+  const selectedGoalId = parseSelectedId(searchParams.get('goal'))
+  const selectedGoal =
+    view === 'goals' ? goals.find((goal) => goal.id === selectedGoalId) : undefined
+
   // 專案待辦的選取:?view=project&project=<id>&line=<line>
   const selectedProjectLine =
     selection.kind === 'project' ? parseSelectedId(searchParams.get('line')) : null
@@ -433,6 +450,11 @@ export default function ThreeColumnLayout() {
 
   const handleSelectHabit = useCallback(
     (id: number) => replaceParams((params) => params.set('habit', String(id))),
+    [replaceParams],
+  )
+
+  const handleSelectGoal = useCallback(
+    (id: number) => replaceParams((params) => params.set('goal', String(id))),
     [replaceParams],
   )
 
@@ -627,6 +649,15 @@ export default function ThreeColumnLayout() {
       }
       return
     }
+    if (view === 'goals') {
+      replaceParams((params) => params.delete('goal'))
+      if (selectedGoalId !== null) {
+        tasksColumnRef.current
+          ?.querySelector<HTMLElement>(`li[data-goal-id="${selectedGoalId}"] button`)
+          ?.focus()
+      }
+      return
+    }
     const targetId = selectedId
     replaceParams((params) => params.delete('task'))
     if (targetId !== null) {
@@ -634,7 +665,7 @@ export default function ThreeColumnLayout() {
         ?.querySelector<HTMLElement>(`li[data-task-id="${targetId}"] [data-task-control="row"]`)
         ?.focus()
     }
-  }, [replaceParams, selectedHabitId, selectedId, selectedProjectLine, selection.kind, view])
+  }, [replaceParams, selectedGoalId, selectedHabitId, selectedId, selectedProjectLine, selection.kind, view])
 
   const refetchRules = useCallback(async (): Promise<ApiError | null> => {
     const response = await fetch('/api/tasks/recurrence-rules')
@@ -993,6 +1024,44 @@ export default function ThreeColumnLayout() {
       }
     })()
   }, [refetchHabits])
+
+  const refetchGoals = useCallback(async (): Promise<ApiError | null> => {
+    const response = await fetch('/api/tasks/goals')
+    if (!response.ok) {
+      return await readApiError(response)
+    }
+    const next = (await response.json()) as Goal[]
+    flushSync(() => setGoals(next))
+    return null
+  }, [])
+
+  useEffect(() => {
+    if (view !== 'goals') {
+      return
+    }
+    void (async () => {
+      try {
+        const failure = await refetchGoals()
+        if (failure !== null) {
+          setError(toGoalMessage(failure))
+        }
+      } catch {
+        setError(generalMessage('NETWORK'))
+      } finally {
+        setGoalsLoading(false)
+      }
+    })()
+  }, [refetchGoals, view])
+
+  // 網址指到不存在的目標就清掉參數,右欄回空狀態(同習慣)
+  useEffect(() => {
+    if (view !== 'goals' || goalsLoading || selectedGoalId === null) {
+      return
+    }
+    if (!goals.some((goal) => goal.id === selectedGoalId)) {
+      replaceParams((params) => params.delete('goal'))
+    }
+  }, [goals, goalsLoading, replaceParams, selectedGoalId, view])
 
   // 習慣視圖的網址指到不存在的習慣(被刪掉、手打的 id)就清掉參數,右欄回空狀態。
   // 其他視圖不管這個參數:切回習慣視圖時選取還在
@@ -1464,6 +1533,53 @@ export default function ThreeColumnLayout() {
     [enqueue, refetchHabits, replaceParams],
   )
 
+  // 目標的寫入:排進同一條佇列,成功後整份重抓,不做樂觀更新
+  const writeGoal = useCallback(
+    (
+      path: string,
+      method: 'POST' | 'PATCH',
+      body: GoalPatch,
+      onSaved?: (saved: Goal) => void,
+    ): Promise<ApiError | null> =>
+      enqueue(async () => {
+        try {
+          const response = await fetch(`/api/tasks/goals${path}`, {
+            method,
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          })
+          if (!response.ok) {
+            const failure = await readApiError(response)
+            setError(toGoalMessage(failure))
+            return failure
+          }
+          const saved = (await response.json()) as Goal
+          const refetchFailure = await refetchGoals()
+          setError(refetchFailure === null ? null : toGoalMessage(refetchFailure))
+          onSaved?.(saved)
+          return refetchFailure
+        } catch {
+          setError(generalMessage('NETWORK'))
+          return NETWORK_ERROR
+        }
+      }),
+    [enqueue, refetchGoals],
+  )
+
+  // 新增後選取它、打開右欄;焦點留在新增列(同習慣)
+  const handleCreateGoal = useCallback(
+    (title: string) =>
+      writeGoal('', 'POST', { title }, (created) =>
+        replaceParams((params) => params.set('goal', String(created.id))),
+      ),
+    [replaceParams, writeGoal],
+  )
+
+  const handleUpdateGoal = useCallback(
+    (id: number, patch: GoalPatch) => writeGoal(`/${id}`, 'PATCH', patch),
+    [writeGoal],
+  )
+
   const handleUpdateHabit = useCallback(
     (id: number, patch: HabitPatch) =>
       mutateHabit(() =>
@@ -1868,9 +1984,11 @@ export default function ThreeColumnLayout() {
       ? selectedProjectItem !== null
       : view === 'habits'
         ? selectedHabit !== undefined
-        : view === 'reminders'
-          ? false
-          : selectedTask !== undefined
+        : view === 'goals'
+          ? selectedGoal !== undefined
+          : view === 'reminders'
+            ? false
+            : selectedTask !== undefined
   const drawerOpen = effective.rightCollapsed && hasSelection
   const showDetailColumn = view !== 'reminders' && (!effective.rightCollapsed || drawerOpen)
 
@@ -2289,11 +2407,13 @@ export default function ThreeColumnLayout() {
               ? '專案待辦'
               : view === 'habits'
                 ? '習慣清單'
-                : view === 'reminders'
-                  ? '提醒'
-                  : view === 'trash'
-                    ? '垃圾桶'
-                    : '任務清單'
+                : view === 'goals'
+                  ? '目標清單'
+                  : view === 'reminders'
+                    ? '提醒'
+                    : view === 'trash'
+                      ? '垃圾桶'
+                      : '任務清單'
           }
           className={
             effective.rightCollapsed || view === 'reminders'
@@ -2342,6 +2462,18 @@ export default function ThreeColumnLayout() {
             onSelect={handleSelectHabit}
             onCreate={handleCreateHabit}
             onStep={stepHabit}
+            leftToggle={leftToggle}
+            rightToggle={drawerOpen ? undefined : rightToggle}
+          />
+        ) : view === 'goals' ? (
+          <GoalList
+            goals={goals}
+            loading={goalsLoading}
+            error={error}
+            selectedId={selectedGoalId}
+            onSelect={handleSelectGoal}
+            onCreate={handleCreateGoal}
+            today={today}
             leftToggle={leftToggle}
             rightToggle={drawerOpen ? undefined : rightToggle}
           />
@@ -2469,6 +2601,8 @@ export default function ThreeColumnLayout() {
               onError={setError}
               onReminderChanged={handleReminderChanged}
             />
+          ) : view === 'goals' ? (
+            <GoalDetail key={selectedGoal?.id ?? 'empty'} goal={selectedGoal} onUpdate={handleUpdateGoal} />
           ) : view === 'trash' ? (
             <TrashDetail
               key={selectedTask?.id ?? 'empty'}

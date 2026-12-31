@@ -32,6 +32,9 @@ INSERT INTO task_list_view (list_key, group_by, sort_by, sort_direction, updated
 INSERT INTO task_notification_setting (kind, time, enabled, updated_at) VALUES ('morning', '08:00', 1, 0);
 INSERT INTO task_notification_sent (key, date, sent_at) VALUES ('summary:morning', '2030-01-01', 0);
 INSERT INTO task_reminder (habit_id, kind, time, created_at, updated_at) VALUES (1, 'daily', '09:00', 0, 0);
+INSERT INTO task_tag (id, name, created_at, updated_at) VALUES (1, 'garden', 0, 0);
+INSERT INTO task_tag_link (task_id, tag_id) VALUES (1, 1);
+INSERT INTO task_recurrence_rule_tag (rule_id, tag_id) VALUES (1, 1);
 `
 
 test('最新的 migration 保留所有資料', () => {

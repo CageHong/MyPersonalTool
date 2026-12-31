@@ -42,6 +42,9 @@
 | POST | `/api/tasks/tags` | 建立標籤 `{ name }`;同名(不分大小寫)回 `name: taken`;成功 201 |
 | PATCH | `/api/tasks/tags/:id` | 重新命名 `{ name }`;同名回 `name: taken` |
 | DELETE | `/api/tasks/tags/:id` | 刪除標籤,從任務與規則上拿掉,並清除它的呈現設定;成功 204 |
+| GET | `/api/tasks/goals` | 列出全部目標(有目標日的在前、近的先,其餘依 id 升冪) |
+| POST | `/api/tasks/goals` | 建立 `{ title, description?, goalType?, status?, targetDate? }`;`goalType` 預設 `project`、`status` 預設 `active`;成功 201 |
+| PATCH | `/api/tasks/goals/:id` | 部分更新,欄位同 POST;`description`、`targetDate` 可以是 `null`;沒有 DELETE(§6e 第一階段不做刪除) |
 | GET | `/api/tasks/list-views` | 列出存過的清單呈現設定 `[{ listKey, groupBy, sortBy, sortDirection, updatedAt }]`;沒存過的清單不在裡面,由前端套預設值 |
 | PUT | `/api/tasks/list-views/:listKey` | 整份替換某個清單的設定 `{ groupBy, sortBy, sortDirection }`(upsert,冪等);`listKey` 可以是 `today` / `next7` / `open` / `done` / `inbox` / `list:<正整數>` / `tag:<正整數>` |
 | GET | `/api/tasks/habits` | 列出全部(依 `sortOrder`),每筆加 `paused`、`scheduledToday`、`periodStart`、`progress { count, target, achieved }`、`streak`、`periodCounts`(本週期內有紀錄的日期與量加總,新的在前)、`totalLogs`(全期量加總)、`week`(本週一到日,同 history 的 `days`) |

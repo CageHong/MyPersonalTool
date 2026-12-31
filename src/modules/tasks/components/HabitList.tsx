@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react'
 import HabitCircles from './HabitCircles'
 import HabitWeek from './HabitWeek'
-import NewHabitForm from './NewHabitForm'
+import NewNameForm from './NewNameForm'
 import TaskListSkeleton from './TaskListSkeleton'
 import type { ApiError } from '@/modules/tasks/lib/errors'
 import { progressLabel, scheduleLabel, streakLabel, type HabitItem } from '@/modules/tasks/lib/habitView'
@@ -98,7 +98,7 @@ export default function HabitList({
         <div className={styles.toolbarRight}>{rightToggle}</div>
       </header>
 
-      <NewHabitForm onCreate={onCreate} />
+      <NewNameForm label="名稱" placeholder="新增習慣" onCreate={onCreate} />
 
       {error !== null && (
         <p className={styles.error} role="alert">

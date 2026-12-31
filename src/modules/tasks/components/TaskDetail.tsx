@@ -338,7 +338,7 @@ export default function TaskDetail({
         {/* 純文字,不做 Markdown 渲染 */}
         <TaskNotesField
           id="task-notes"
-          task={task}
+          value={task.notes}
           onSave={(notes) => saveField('notes', { notes })}
           errorId={errorId('notes')}
           invalid={fieldErrors.notes !== undefined}

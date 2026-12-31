@@ -381,3 +381,23 @@ export const taskRecurrenceRuleTag = sqliteTable(
     index('task_recurrence_rule_tag_tag_idx').on(table.tagId),
   ],
 )
+
+// 目標(docs/tasks/decisions.md §6e):獨立的實體,不是任務也不是清單。值域在 src/modules/tasks/lib/goals.ts
+export const goal = sqliteTable(
+  'goal',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    title: text('title').notNull(),
+    description: text('description'),
+    goalType: text('goal_type', { enum: ['project', 'milestone', 'metric', 'pursuit'] }).notNull(),
+    status: text('status', { enum: ['active', 'paused', 'achieved', 'dropped'] }).notNull(),
+    // YYYY-MM-DD
+    targetDate: text('target_date'),
+    // Unix 秒
+    createdAt: integer('created_at').notNull(),
+  },
+  (table) => [
+    check('goal_type_check', sql`${table.goalType} IN ('project', 'milestone', 'metric', 'pursuit')`),
+    check('goal_status_check', sql`${table.status} IN ('active', 'paused', 'achieved', 'dropped')`),
+  ],
+)

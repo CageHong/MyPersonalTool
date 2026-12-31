@@ -244,6 +244,12 @@
 - streak(單位跟著週期):從今天所屬週期往前;與任一停止區間有交集的週期跳過(不計入也不中斷);每個週期用它最後一天(不超過今天)生效的 `target` 判定;週期最後一天還沒過(`>= today`)且未達成不算斷,已過(`end < today`)未達成則中斷;該期 `target` 為 null(當時是紀錄型)→ 停止。下限是目前設定段(`periodType` 與 `weekdays` 皆相同)的第一筆 `effectiveFrom` 所屬週期:改週期或改星期 bitmask 後 streak 從變更起重算,只改目標不重算。
 - 用到「今天」的函式都以參數接收 `today`;route 傳伺服器本地時區的 `todayIso()`。
 
+## 目標
+
+規則見 decisions §6e,業務邏輯在 `server/goals.ts`,值域在 `lib/goals.ts`。
+
+`goal`:`id`、`title`(trim 後不可空)、`description`(可空,空白存 `null`)、`goalType`(`project` / `milestone` / `metric` / `pursuit`,CHECK)、`status`(`active` / `paused` / `achieved` / `dropped`,CHECK)、`targetDate`(可空,`YYYY-MM-DD`)、`createdAt`(Unix 秒)。跟任務、習慣都還沒有關聯。
+
 ## 通知
 
 - `task_notification_setting`:三則每日摘要的設定。`kind` PK(`morning` / `afternoon` / `evening`,CHECK)、`time`(`HH:MM`)、`enabled`(boolean)、`updatedAt`(Unix 秒)。沒有列時由程式回傳預設值(`08:00` / `15:00` / `21:00`,皆啟用),預設不落地;儲存時驗證三則時刻嚴格遞增 `morning < afternoon < evening`(含停用的摘要)。

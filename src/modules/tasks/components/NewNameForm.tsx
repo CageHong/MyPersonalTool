@@ -1,14 +1,16 @@
 import { useRef, useState, type FormEvent } from 'react'
 import type { ApiError } from '@/modules/tasks/lib/errors'
-import styles from './NewHabitForm.module.css'
+import styles from './NewNameForm.module.css'
 
 type Props = {
-  // 用預設的每天 1 次建立;頻率與目標到右欄再改。錯誤走泛用路徑,顯示在新增列正下方
+  label: string
+  placeholder: string
+  // 其餘欄位用預設值建立,到右欄再改。錯誤走泛用路徑,顯示在新增列正下方
   onCreate: (name: string) => Promise<ApiError | null>
 }
 
-// 形式同任務的新增列(NewTaskForm):Enter 送出、成功才清空、不停用輸入框,可以連續新增
-export default function NewHabitForm({ onCreate }: Props) {
+// 習慣與目標的新增列。形式同任務的新增列(NewTaskForm):Enter 送出、成功才清空、不停用輸入框,可以連續新增
+export default function NewNameForm({ label, placeholder, onCreate }: Props) {
   const [name, setName] = useState('')
   // 自己送出的請求還沒回來時擋掉第二次送出;不停用也不設 readOnly(同 NewTaskForm)
   const pendingRef = useRef(false)
@@ -38,8 +40,8 @@ export default function NewHabitForm({ onCreate }: Props) {
         type="text"
         value={name}
         onChange={(event) => setName(event.target.value)}
-        aria-label="名稱"
-        placeholder="新增習慣"
+        aria-label={label}
+        placeholder={placeholder}
       />
       <button className={styles.submit} type="submit">
         新增

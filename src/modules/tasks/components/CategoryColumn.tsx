@@ -801,6 +801,14 @@ export default function CategoryColumn({
           >
             <span className={styles.rowLabel}>習慣</span>
           </button>
+          <button
+            type="button"
+            className={isViewCurrent('goals') ? `${styles.view} ${styles.current}` : styles.view}
+            onClick={() => onSelect({ kind: 'view', view: 'goals' })}
+            aria-current={isViewCurrent('goals')}
+          >
+            <span className={styles.rowLabel}>目標</span>
+          </button>
         </div>
 
         <div className={styles.bottomGroup}>
