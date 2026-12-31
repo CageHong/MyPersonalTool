@@ -6,7 +6,7 @@ import { applyMigrations, db } from '../db'
 import { goal } from '../db/schema'
 import { groupGoals, targetDateLabel } from '../lib/goals'
 import { NotFoundError, ValidationError } from './errors'
-import { createGoal, listGoals, updateGoal, type UpdateGoalPatch } from './goals'
+import { createGoal, deleteGoal, listGoals, updateGoal, type UpdateGoalPatch } from './goals'
 
 // 規格:docs/tasks/decisions.md §6e
 
@@ -63,6 +63,14 @@ test('invalid values are rejected', () => {
   assertFields(() => updateGoal(id, { title: '' }), { title: 'required' })
   assertFields(() => updateGoal(id, { status: null } as never), { status: 'invalid_value' })
   assert.throws(() => updateGoal(id + 1, { title: 'b' }), NotFoundError)
+})
+
+test('deleting removes only that goal, for good', () => {
+  const a = createGoal({ title: 'a' })
+  const b = createGoal({ title: 'b' })
+  deleteGoal(a.id)
+  assert.deepEqual(listGoals().map((row) => row.id), [b.id])
+  assert.throws(() => deleteGoal(a.id), NotFoundError)
 })
 
 test('grouped by status in a fixed order, empty groups left out', () => {

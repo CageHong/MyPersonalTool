@@ -222,20 +222,23 @@ function habitRows(column: HTMLElement): HTMLElement[] {
   return Array.from(column.querySelectorAll<HTMLElement>('li[data-habit-id]'))
 }
 
-// 刪除習慣後焦點落到遞補的列:同一個索引(下一列),沒有就上一列,清單空了落中欄容器。
+function goalRows(column: HTMLElement): HTMLElement[] {
+  return Array.from(column.querySelectorAll<HTMLElement>('li[data-goal-id]'))
+}
+
+// 刪除習慣或目標後焦點落到遞補的列:同一個索引(下一列),沒有就上一列,清單空了落中欄容器。
 // 同任務的規則(decisions §5);只在焦點已經掉到 body 時才動
-function restoreHabitFocus(column: HTMLElement, index: number) {
+function restoreRowFocus(column: HTMLElement, rows: HTMLElement[], index: number) {
   const active = document.activeElement
   if (active !== null && active !== document.body) {
     return
   }
-  const rows = habitRows(column)
   if (rows.length === 0) {
     column.focus()
     return
   }
   const row = rows[Math.min(index, rows.length - 1)]
-  ;(row.querySelector<HTMLElement>('[data-habit-control="row"]') ?? column).focus()
+  ;(row.querySelector<HTMLElement>('button') ?? column).focus()
 }
 
 // 樂觀覆寫值套到習慣上:本週期的筆數與由它推出的進度。streak 等伺服器重算,不在這裡猜
@@ -1537,26 +1540,28 @@ export default function ThreeColumnLayout() {
   const writeGoal = useCallback(
     (
       path: string,
-      method: 'POST' | 'PATCH',
-      body: GoalPatch,
+      method: 'POST' | 'PATCH' | 'DELETE',
+      body?: GoalPatch,
       onSaved?: (saved: Goal) => void,
     ): Promise<ApiError | null> =>
       enqueue(async () => {
         try {
           const response = await fetch(`/api/tasks/goals${path}`, {
             method,
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(body),
+            headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+            body: body === undefined ? undefined : JSON.stringify(body),
           })
           if (!response.ok) {
             const failure = await readApiError(response)
             setError(toGoalMessage(failure))
             return failure
           }
-          const saved = (await response.json()) as Goal
+          const saved = method === 'DELETE' ? null : ((await response.json()) as Goal)
           const refetchFailure = await refetchGoals()
           setError(refetchFailure === null ? null : toGoalMessage(refetchFailure))
-          onSaved?.(saved)
+          if (saved !== null) {
+            onSaved?.(saved)
+          }
           return refetchFailure
         } catch {
           setError(generalMessage('NETWORK'))
@@ -1578,6 +1583,24 @@ export default function ThreeColumnLayout() {
   const handleUpdateGoal = useCallback(
     (id: number, patch: GoalPatch) => writeGoal(`/${id}`, 'PATCH', patch),
     [writeGoal],
+  )
+
+  // 成功後清掉 goal,焦點落到遞補的列(同習慣)
+  const handleDeleteGoal = useCallback(
+    async (id: number) => {
+      const column = tasksColumnRef.current
+      const index =
+        column === null ? -1 : goalRows(column).findIndex((row) => row.dataset.goalId === String(id))
+      const failure = await writeGoal(`/${id}`, 'DELETE')
+      if (failure === null) {
+        replaceParams((params) => params.delete('goal'))
+        if (column !== null && index !== -1) {
+          restoreRowFocus(column, goalRows(column), index)
+        }
+      }
+      return failure
+    },
+    [replaceParams, writeGoal],
   )
 
   const handleUpdateHabit = useCallback(
@@ -1611,7 +1634,7 @@ export default function ThreeColumnLayout() {
       if (failure === null) {
         replaceParams((params) => params.delete('habit'))
         if (column !== null && index !== -1) {
-          restoreHabitFocus(column, index)
+          restoreRowFocus(column, habitRows(column), index)
         }
       }
       return failure
@@ -2602,7 +2625,12 @@ export default function ThreeColumnLayout() {
               onReminderChanged={handleReminderChanged}
             />
           ) : view === 'goals' ? (
-            <GoalDetail key={selectedGoal?.id ?? 'empty'} goal={selectedGoal} onUpdate={handleUpdateGoal} />
+            <GoalDetail
+              key={selectedGoal?.id ?? 'empty'}
+              goal={selectedGoal}
+              onUpdate={handleUpdateGoal}
+              onDelete={handleDeleteGoal}
+            />
           ) : view === 'trash' ? (
             <TrashDetail
               key={selectedTask?.id ?? 'empty'}

@@ -1,6 +1,7 @@
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
+import ConfirmDialog from './ConfirmDialog'
 import TaskNotesField from './TaskNotesField'
-import { fieldMessage, type FieldErrors } from '@/modules/tasks/lib/errors'
+import { fieldMessage, type ApiError, type FieldErrors } from '@/modules/tasks/lib/errors'
 import {
   GOAL_STATUS_OPTIONS,
   GOAL_TYPE_OPTIONS,
@@ -13,17 +14,20 @@ import styles from './GoalDetail.module.css'
 
 // 目標的編輯面板。欄位各自儲存,各自送一次 PATCH(同 HabitDetail)。
 // ThreeColumnLayout 以 key={goal.id} 掛載:換目標時草稿與錯誤隨卸載清除
-type Props = { goal: Goal | undefined; onUpdate: SaveGoal }
+type Handlers = { onUpdate: SaveGoal; onDelete: (id: number) => Promise<ApiError | null> }
+type Props = Handlers & { goal: Goal | undefined }
 
-export default function GoalDetail({ goal, onUpdate }: Props) {
+export default function GoalDetail({ goal, ...handlers }: Props) {
   if (goal === undefined) {
     return <p className={styles.empty}>未選取目標</p>
   }
-  return <GoalEditor goal={goal} onUpdate={onUpdate} />
+  return <GoalEditor goal={goal} {...handlers} />
 }
 
-function GoalEditor({ goal, onUpdate }: { goal: Goal; onUpdate: SaveGoal }) {
+function GoalEditor({ goal, onUpdate, onDelete }: Handlers & { goal: Goal }) {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const [confirming, setConfirming] = useState(false)
+  const deleteButtonRef = useRef<HTMLButtonElement>(null)
   const idPrefix = useId()
   const errorId = (field: string) => `${idPrefix}-${field}-error`
 
@@ -63,6 +67,19 @@ function GoalEditor({ goal, onUpdate }: { goal: Goal; onUpdate: SaveGoal }) {
 
   return (
     <article className={styles.detail}>
+      <ConfirmDialog
+        open={confirming}
+        title="刪除目標?"
+        description={`「${goal.title}」會直接刪除,不進垃圾桶,無法復原。要保留紀錄請改成已放棄。`}
+        confirmLabel="刪除"
+        onConfirm={async () => {
+          await onDelete(goal.id)
+          setConfirming(false)
+        }}
+        onCancel={() => setConfirming(false)}
+        triggerRef={deleteButtonRef}
+      />
+
       <div className={styles.field}>
         <label className={styles.fieldLabel} htmlFor="goal-title">
           標題
@@ -173,6 +190,18 @@ function GoalEditor({ goal, onUpdate }: { goal: Goal; onUpdate: SaveGoal }) {
           aria-describedby={fieldErrors.targetDate !== undefined ? errorId('targetDate') : undefined}
         />
         {fieldError('targetDate')}
+      </div>
+
+      <div className={styles.footer}>
+        <button
+          ref={deleteButtonRef}
+          type="button"
+          className={styles.delete}
+          onClick={() => setConfirming(true)}
+          aria-label={`刪除「${goal.title}」`}
+        >
+          刪除
+        </button>
       </div>
     </article>
   )

@@ -5,7 +5,7 @@ import { GOAL_STATUSES, GOAL_TYPES, type GoalStatus, type GoalType } from '../li
 import { NotFoundError, ValidationError } from './errors'
 import { isCalendarDate } from './validation'
 
-// 目標(docs/tasks/decisions.md §6e)。第一階段:新增、列出、編輯、改狀態
+// 目標(docs/tasks/decisions.md §6e)。第一階段:新增、列出、編輯、改狀態、刪除
 
 export type Goal = typeof goal.$inferSelect
 
@@ -74,6 +74,14 @@ export function createGoal(input: CreateGoalInput): Goal {
     .returning()
     .all()
   return created
+}
+
+// 硬刪除,不進垃圾桶(同習慣)
+export function deleteGoal(id: number): void {
+  const { changes } = db.delete(goal).where(eq(goal.id, id)).run()
+  if (changes === 0) {
+    throw new NotFoundError(id)
+  }
 }
 
 export function updateGoal(id: number, patch: UpdateGoalPatch): Goal {
