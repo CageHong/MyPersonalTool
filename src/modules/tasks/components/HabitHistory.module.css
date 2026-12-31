@@ -18,6 +18,7 @@
 
 .pager {
   display: flex;
+  align-items: center;
   gap: var(--space-1);
 }
 
@@ -42,92 +43,105 @@
   padding: var(--space-1);
 }
 
-/* 標頭與格子共用同一組欄寬,才會上下對齊 */
-.months,
+.month {
+  color: var(--color-text);
+  font-size: var(--text-sm);
+}
+
+/* 最多六列(加星期標頭),留滿高度:翻月時下面的內容不跳動 */
+.grid {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-height: calc(var(--habit-cell-size) * 6 + var(--habit-verdict-size) + var(--space-1) * 6);
+}
+
 .row {
   display: grid;
-  grid-template-columns: var(--space-3) repeat(18, var(--habit-cell-size));
-  gap: var(--habit-cell-gap);
+  grid-template-columns: repeat(7, minmax(var(--habit-day-size), var(--habit-cell-size)));
+  gap: var(--space-1);
 }
 
-.months {
-  list-style: none;
+/* 每週型在右邊多一欄結論 */
+.withVerdicts .row {
+  grid-template-columns: repeat(7, minmax(var(--habit-day-size), var(--habit-cell-size))) var(--habit-verdict-size);
+}
+
+.weekday {
+  height: var(--habit-verdict-size);
   color: var(--color-text-muted);
   font-size: var(--text-xs);
-}
-
-/* 月份比一欄寬,往右蓋過後面幾欄 */
-.month {
-  overflow: visible;
-  white-space: nowrap;
-  width: 0;
+  line-height: var(--habit-verdict-size);
+  text-align: center;
 }
 
 .verdict {
+  align-self: center;
+  color: var(--color-text-muted);
+  font-size: var(--text-sm);
   text-align: center;
   cursor: default;
 }
 
-.grid {
-  display: grid;
-  gap: var(--habit-cell-gap);
-}
-
-.weekday {
-  height: var(--habit-cell-size);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  line-height: var(--habit-cell-size);
-}
-
+/* 格子裡是幾號 */
 .cell {
-  width: var(--habit-cell-size);
+  display: flex;
+  align-items: center;
+  justify-content: center;
   height: var(--habit-cell-size);
   border: 1px solid var(--color-habit-cell-border);
-  border-radius: var(--habit-cell-radius);
+  border-radius: var(--radius);
+  color: var(--color-habit-day-text);
+  font-size: var(--text-xs);
+  line-height: 1;
   cursor: pointer;
 }
 
-.blank {
+/* 未排定、未來、建立之前:只有字沒有框,跟空心的「沒做到」分開(同本週總覽) */
+.plain {
   border-color: transparent;
-}
-
-/* 沒有排定:中間一點,跟空心的「沒做到」分開 */
-.unscheduled {
-  border-color: transparent;
-  background: radial-gradient(circle, var(--color-habit-cell-border) 20%, transparent 25%);
 }
 
 .paused {
   background: repeating-linear-gradient(
     45deg,
     var(--color-habit-cell-border) 0 1px,
-    transparent 1px 3px
+    transparent 1px 4px
   );
 }
 
 .level1 {
   border-color: transparent;
   background: var(--color-habit-level-1);
+  color: var(--color-habit-day-text-on-light);
 }
 
 .level2 {
   border-color: transparent;
   background: var(--color-habit-level-2);
+  color: var(--color-habit-day-text-on-dark);
 }
 
 .level3 {
   border-color: transparent;
   background: var(--color-habit-level-3);
+  color: var(--color-habit-day-text-on-dark);
 }
 
 .level4 {
   border-color: transparent;
   background: var(--color-habit-level-4);
+  color: var(--color-habit-day-text-on-dark);
 }
 
 .today {
   border-color: var(--color-habit-cell-today);
+}
+
+/* 今天沒有排定:只用字的顏色標今天,加框會像「還沒做」 */
+.plain.today {
+  border-color: transparent;
+  color: var(--color-habit-cell-today);
 }
 
 /* 正在補登的那一天。用外框不用底色:底色是紀錄的深淺;留一點縫,深色格子才看得出框 */

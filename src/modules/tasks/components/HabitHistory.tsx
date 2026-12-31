@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
-import { WEEKDAY_LABELS, weekday } from '@/modules/tasks/lib/date'
+import { parseIso, weekdayHeaders } from '@/modules/tasks/lib/date'
 import { generalMessage, habitMessage, NETWORK_ERROR, readApiError, type ApiError } from '@/modules/tasks/lib/errors'
-import { backfillBlock, dayText, displayDays, editText, GRID_WEEKS, gridColumns, gridRange, rateLabel } from '@/modules/tasks/lib/habitGrid'
+import { backfillBlock, dayText, displayDays, editText, gridRange, gridWeeks, monthVerdict, rateLabel, type Verdict } from '@/modules/tasks/lib/habitGrid'
 import type { HabitHistory as History, HistoryDay } from '@/modules/tasks/lib/habitHistory'
 import { streakLabel, type HabitItem } from '@/modules/tasks/lib/habitView'
 import styles from './HabitHistory.module.css'
 
-// 右欄的格子圖(docs/tasks/ui/habits.md「格子圖」)。一格一天、一欄一週;點一格可以補登那天
+// 右欄的格子圖(docs/tasks/ui/habits.md「格子圖」)。月曆排法:一列一週,由左到右、由上到下;點一格可以補登那天
 type Props = {
   habit: HabitItem
   // 換了參照就重抓
@@ -15,6 +15,8 @@ type Props = {
   onStepDay: (habit: HabitItem, delta: 1 | -1, date: string) => void
   onSetPastCount: (id: number, date: string, count: number) => Promise<ApiError | null>
 }
+
+const VERDICT_MARK: Record<Verdict['status'], string> = { achieved: '✓', missed: '×', open: '…', skipped: '–', record: '' }
 
 function errorText(failure: ApiError): string {
   return failure.kind === 'general' ? habitMessage(failure.code) : generalMessage('VALIDATION_FAILED')
@@ -25,12 +27,10 @@ function cellClass(day: HistoryDay, today: string, selected: boolean): string {
   if (selected) {
     classes.push(styles.selected)
   }
-  if (day.status === 'future' || day.status === 'before') {
-    classes.push(styles.blank)
+  if (day.status === 'future' || day.status === 'before' || day.status === 'unscheduled') {
+    classes.push(styles.plain)
   } else if (day.status === 'paused') {
     classes.push(styles.paused)
-  } else if (day.status === 'unscheduled') {
-    classes.push(styles.unscheduled)
   }
   // 停止中的日子不計,有紀錄也維持斜線,數量看說明
   if (day.level > 0 && day.status !== 'paused') {
@@ -103,7 +103,10 @@ export default function HabitHistory({ habit, revision, today, onStepDay, onSetP
   }
 
   const days = displayDays(history.days, edits, habit, today)
-  const columns = gridColumns({ ...history, days }, habit.unit)
+  const weeks = gridWeeks({ ...history, days }, habit.unit)
+  const monthResult = monthVerdict(history.periods, habit.unit)
+  // 翻頁時舊畫面會留到新的月份抓回來,月份跟著畫面上的日子走
+  const shown = parseIso(days[0].date)
   const selectedDay = days.find((day) => day.date === selected)
   const block = selectedDay === undefined ? null : backfillBlock(selectedDay, habit.paused)
   const dates = days.map((day) => day.date)
@@ -111,7 +114,7 @@ export default function HabitHistory({ habit, revision, today, onStepDay, onSetP
     cursor !== null && dates.includes(cursor) ? cursor : dates.includes(today) ? today : dates[dates.length - 1]
   const hasEarlier = from > history.startedOn
   const dailyTarget = habit.target !== null && (habit.periodType === 'daily' || habit.periodType === 'weekdays')
-  const hasVerdicts = columns.some((column) => column.verdict !== null)
+  const hasVerdicts = weeks.some((week) => week.verdict !== null)
 
   function turnPage(delta: 1 | -1) {
     setPage(page + delta)
@@ -157,7 +160,7 @@ export default function HabitHistory({ habit, revision, today, onStepDay, onSetP
       toggle(current)
       return
     }
-    const offset = { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 }[event.key]
+    const offset = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[event.key]
     if (offset === undefined) {
       return
     }
@@ -181,16 +184,19 @@ export default function HabitHistory({ habit, revision, today, onStepDay, onSetP
           <button
             type="button"
             className={styles.page}
-            aria-label={`往前 ${GRID_WEEKS} 週`}
+            aria-label="上個月"
             aria-disabled={!hasEarlier || undefined}
             onClick={() => hasEarlier && turnPage(1)}
           >
             ‹
           </button>
+          <span className={styles.month} aria-live="polite">
+            {shown.year} 年 {shown.month} 月
+          </span>
           <button
             type="button"
             className={styles.page}
-            aria-label={`往後 ${GRID_WEEKS} 週`}
+            aria-label="下個月"
             aria-disabled={page === 0 || undefined}
             onClick={() => page > 0 && turnPage(-1)}
           >
@@ -199,52 +205,30 @@ export default function HabitHistory({ habit, revision, today, onStepDay, onSetP
         </div>
       </header>
 
+      {monthResult !== null && <p className={styles.detail}>{monthResult.text}</p>}
+
       <div className={styles.scroller} onMouseLeave={() => setDetail(null)}>
-        <div className={styles.months} aria-hidden="true">
-          <span />
-          {columns.map(({ month, days }) => (
-            <span key={days[0].date} className={styles.month}>
-              {month === null ? '' : `${month}月`}
-            </span>
-          ))}
-        </div>
-
-        {hasVerdicts && (
-          <ul className={styles.months} aria-label="每個週期的結果">
-            <li role="presentation" />
-            {columns.map(({ verdict, verdictText, days }) =>
-              verdict === null || verdictText === null ? (
-                <li key={days[0].date} role="presentation" />
-              ) : (
-                <li
-                  key={days[0].date}
-                  className={styles.verdict}
-                  aria-label={verdictText}
-                  onMouseEnter={() => setDetail(verdictText)}
-                >
-                  {{ achieved: '✓', missed: '×', open: '…', skipped: '–', record: '' }[verdict]}
-                </li>
-              ),
-            )}
-          </ul>
-        )}
-
         <div
           ref={gridRef}
-          className={styles.grid}
+          className={hasVerdicts ? `${styles.grid} ${styles.withVerdicts}` : styles.grid}
           role="grid"
           aria-label={`${habit.name} 的每日紀錄`}
           onKeyDown={handleKeyDown}
           onBlur={() => setDetail(null)}
         >
-          {columns[0].days.map((first, rowIndex) => (
-            <div key={first.date} role="row" className={styles.row}>
-              <span role="rowheader" className={styles.weekday} aria-label={`週${WEEKDAY_LABELS[weekday(first.date)]}`}>
-                {/* 每一列都標太擠,標一、三、五 */}
-                {rowIndex % 2 === 0 && rowIndex < 6 ? WEEKDAY_LABELS[weekday(first.date)] : ''}
+          <div role="row" className={styles.row}>
+            {weekdayHeaders().map((label) => (
+              <span key={label} role="columnheader" className={styles.weekday} aria-label={`週${label}`}>
+                {label}
               </span>
-              {columns.map((column) => {
-                const day = column.days[rowIndex]
+            ))}
+          </div>
+          {weeks.map(({ days: week, verdict }, weekIndex) => (
+            <div key={weekIndex} role="row" className={styles.row}>
+              {week.map((day, index) => {
+                if (day === null) {
+                  return <span key={index} role="gridcell" />
+                }
                 const text = dayText(day, habit.unit)
                 return (
                   <span
@@ -261,9 +245,21 @@ export default function HabitHistory({ habit, revision, today, onStepDay, onSetP
                       setDetail(text)
                     }}
                     onMouseEnter={() => setDetail(text)}
-                  />
+                  >
+                    {parseIso(day.date).day}
+                  </span>
                 )
               })}
+              {verdict !== null && (
+                <span
+                  role="gridcell"
+                  className={styles.verdict}
+                  aria-label={verdict.text}
+                  onMouseEnter={() => setDetail(verdict.text)}
+                >
+                  {VERDICT_MARK[verdict.status]}
+                </span>
+              )}
             </div>
           ))}
         </div>
@@ -310,8 +306,7 @@ export default function HabitHistory({ habit, revision, today, onStepDay, onSetP
       {history.longestStreak !== null && (
         <p className={styles.stats}>
           <span>
-            {page === 0 ? `最近 ${GRID_WEEKS} 週` : '這段期間'}
-            {rateLabel(history.achieved, history.counted)}
+            {shown.month} 月            {rateLabel(history.achieved, history.counted)}
           </span>
           <span>最長{streakLabel(habit.periodType, history.longestStreak)}</span>
         </p>

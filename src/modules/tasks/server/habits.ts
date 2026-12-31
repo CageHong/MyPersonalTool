@@ -388,10 +388,10 @@ export function setLogCount(
   })
 }
 
-// 一次最多查這麼多天(53 週):畫面一次只顯示 18 週,上限只是擋掉不合理的範圍
+// 一次最多查這麼多天(53 週):畫面一次只顯示一個月,上限只是擋掉不合理的範圍
 const MAX_HISTORY_DAYS = 371
 
-// 單一習慣在 from 到 to(兩端都含)的歷史(decisions §6m)。to 可以晚於今天:格子圖要畫完整的一週
+// 單一習慣在 from 到 to(兩端都含)的歷史(decisions §6m)。to 可以晚於今天:格子圖要畫完整的一個月
 export function getHabitHistory(id: number, from: string, to: string, today: string): HabitHistory {
   const fields: Record<string, string> = {}
   if (!isCalendarDate(from)) {

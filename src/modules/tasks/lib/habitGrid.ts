@@ -1,25 +1,22 @@
-// 格子圖的畫面模型:範圍、週欄、月份標頭、每一格的說明文字。純函式,不碰 DOM 與網路
-import { addDays, parseIso, WEEK_START, WEEKDAY_LABELS, weekday } from './date'
+// 格子圖的畫面模型:月份範圍、每週一列、結論、每一格的說明文字。純函式,不碰 DOM 與網路
+import { addMonths, monthDays, parseIso, WEEK_START, WEEKDAY_LABELS, weekday } from './date'
 import { applyCounts, type HabitHistory, type HistoryDay, type HistoryPeriod, type PeriodStatus } from './habitHistory'
 import type { PeriodCount } from './habitView'
 
-export const GRID_WEEKS = 18
-
-// page 0 = 最近 18 週(最後一欄是本週),往前翻一頁 +1
-export function gridRange(today: string, page: number): { from: string; to: string } {
-  const thisWeek = addDays(today, -((weekday(today) - WEEK_START + 7) % 7))
-  const lastWeek = addDays(thisWeek, -page * GRID_WEEKS * 7)
-  return { from: addDays(lastWeek, -(GRID_WEEKS - 1) * 7), to: addDays(lastWeek, 6) }
+// page 0 = 本月,往前翻一頁 +1。範圍剛好是一個月,不含前後月的日子
+export function gridRange(today: string, page: number): { year: number; month: number; from: string; to: string } {
+  const { year, month } = addMonths(parseIso(today), -page)
+  const dates = monthDays(year, month).filter((date) => date !== null)
+  return { year, month, from: dates[0], to: dates[dates.length - 1] }
 }
 
-export type GridColumn = {
-  days: HistoryDay[]
-  // 這一週有某個月的 1 號時是那個月份
-  month: number | null
-  // 每週、每月型:結論標在該週、該月 1 號那一週的標頭
-  verdict: PeriodStatus | null
-  // 結論的文字說明
-  verdictText: string | null
+export type Verdict = { status: PeriodStatus; text: string }
+
+export type GridWeek = {
+  // 固定七格,從週一到週日;不屬於這個月的是 null
+  days: (HistoryDay | null)[]
+  // 每週型:這一週的結論(跨月的週在兩個月都列,次數是整週的)
+  verdict: Verdict | null
 }
 
 const VERDICT_TEXT: Partial<Record<PeriodStatus, string>> = {
@@ -44,26 +41,33 @@ function periodText(period: HistoryPeriod, unit: string | null): string | null {
   return `${name}:${amountText(period.count, period.target, unit)},${verdict}`
 }
 
-export function gridColumns({ days, periods }: HabitHistory, unit: string | null): GridColumn[] {
-  const columns: GridColumn[] = []
-  for (let index = 0; index < days.length; index += 7) {
-    const week = days.slice(index, index + 7)
-    const first = week.find((day) => parseIso(day.date).day === 1)
+function verdictOf(period: HistoryPeriod | undefined, unit: string | null): Verdict | null {
+  const text = period ? periodText(period, unit) : null
+  return period && text !== null ? { status: period.status, text } : null
+}
+
+export function gridWeeks({ days, periods }: Pick<HabitHistory, 'days' | 'periods'>, unit: string | null): GridWeek[] {
+  const lead = (weekday(days[0].date) - WEEK_START + 7) % 7
+  const cells: (HistoryDay | null)[] = [...Array.from({ length: lead }, () => null), ...days]
+  while (cells.length % 7 !== 0) {
+    cells.push(null)
+  }
+  return Array.from({ length: cells.length / 7 }, (_, index) => {
+    const week = cells.slice(index * 7, index * 7 + 7)
     const period = periods.find(
       (item) =>
-        (item.periodType === 'weekly' || item.periodType === 'monthly') &&
-        item.start >= week[0].date &&
-        item.start <= week[6].date,
+        item.periodType === 'weekly' && week.some((day) => day !== null && day.date >= item.start && day.date <= item.end),
     )
-    const text = period ? periodText(period, unit) : null
-    columns.push({
-      days: week,
-      month: first ? parseIso(first.date).month : null,
-      verdict: period && text !== null ? period.status : null,
-      verdictText: text,
-    })
-  }
-  return columns
+    return { days: week, verdict: verdictOf(period, unit) }
+  })
+}
+
+// 每月型:這個月的結論,寫在月曆上方
+export function monthVerdict(periods: HistoryPeriod[], unit: string | null): Verdict | null {
+  return verdictOf(
+    periods.find((item) => item.periodType === 'monthly'),
+    unit,
+  )
 }
 
 // 每一格的文字說明,滑鼠、鍵盤與螢幕報讀都用這一份

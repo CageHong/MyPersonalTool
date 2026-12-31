@@ -136,10 +136,9 @@
   --habit-circle-size: 1rem;
   --habit-check-size: 1.5rem;
   --habit-circle-small-size: 0.75rem;
-  /* 格子圖:18 週要放得進右欄的最小寬度 */
-  --habit-cell-size: 0.625rem;
-  --habit-cell-gap: 2px;
-  --habit-cell-radius: 2px;
+  /* 紀錄月曆:一格放得下日期數字;每週結論那一欄的寬度 */
+  --habit-cell-size: 1.75rem;
+  --habit-verdict-size: 1rem;
   /* 本週總覽的圓點,裡面放得下一個字 */
   --habit-day-size: 1.25rem;
 
