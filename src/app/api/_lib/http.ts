@@ -27,6 +27,7 @@ export function handleError(label: string, error: unknown, notFoundMessage: stri
 // 欄位名跟著網址參數名;訊息依欄位固定,不讓各 route 自己拼
 const INVALID_ID_MESSAGES = {
   id: 'Invalid task id',
+  taskId: 'Invalid task id',
   itemId: 'Invalid checklist item id',
   ruleId: 'Invalid recurrence rule id',
   habitId: 'Invalid habit id',

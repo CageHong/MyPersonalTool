@@ -25,7 +25,7 @@
 | PUT | `/api/tasks/tasks/:id/checklist-items/order` | 重新排序,body `{ itemIds }` 必須恰好是該任務的全部項目 |
 | PATCH | `/api/tasks/checklist-items/:itemId` | 部分更新 `{ title?, done? }` |
 | DELETE | `/api/tasks/checklist-items/:itemId` | 刪除 |
-| POST | `/api/tasks/tasks/:id/recurrence` | 把任務變成重複規則的第一個實例,body `{ freq, interval, weekdays?, startDate, until? }`(`until` 早於第一個日期回 `before_start`);子任務(`parentTaskId: set`)與有子任務的任務(`subtasks: exists`)不能重複;成功 201,回傳規則 |
+| POST | `/api/tasks/tasks/:id/recurrence` | 把任務變成重複規則的第一個實例,body `{ freq, interval, weekdays?, startDate, until? }`(`until` 早於第一個日期回 `before_start`);子任務(`parentTaskId: set`)與有子任務(`subtasks: exists`)或排程(`schedules: exists`)的任務不能重複;成功 201,回傳規則 |
 | GET | `/api/tasks/recurrence-rules` | 列出進行中的重複規則(`endedAt` 為 null,依 id 升冪) |
 | GET | `/api/tasks/recurrence-rules/:ruleId` | 規則欄位加 `checklist: string[]`(範本標題);已停止的規則照樣回傳 |
 | PATCH | `/api/tasks/recurrence-rules/:ruleId` | 部分更新規則參數與範本 `{ freq?, interval?, weekdays?, startDate?, until?, title?, notes?, priority?, excludeFromSummary?, listId?, checklist? }`(`until: null` = 改回永不結束);已停止的規則回 400 |
@@ -42,6 +42,11 @@
 | POST | `/api/tasks/tags` | 建立標籤 `{ name }`;同名(不分大小寫)回 `name: taken`;成功 201 |
 | PATCH | `/api/tasks/tags/:id` | 重新命名 `{ name }`;同名回 `name: taken` |
 | DELETE | `/api/tasks/tags/:id` | 刪除標籤,從任務與規則上拿掉,並清除它的呈現設定;成功 204 |
+| GET | `/api/tasks/schedules?from=&to=` 或 `?taskId=` | 一段日期(兩端都含,也含前一天跨午夜延續進來的)或一個任務的排程,依日期、時刻排序;每筆 `{ id, taskId, date, startTime, durationMinutes, note, createdAt, updatedAt }`;垃圾桶裡的任務不算 |
+| GET | `/api/tasks/schedules/unscheduled` | 可以排但一段都沒排的任務 id `number[]`:未完成、不是重複實例、不在歸檔清單 |
+| POST | `/api/tasks/schedules` | 建立 `{ taskId, date, startTime, durationMinutes, note? }`;重複實例回 `taskId: recurring`;成功 201 |
+| PATCH | `/api/tasks/schedules/:id` | 部分更新 `{ date?, startTime?, durationMinutes?, note? }`;不能換任務(`taskId: not_allowed`) |
+| DELETE | `/api/tasks/schedules/:id` | 刪除;成功 204 |
 | GET | `/api/tasks/goals` | 列出全部目標(有目標日的在前、近的先,其餘依 id 升冪) |
 | POST | `/api/tasks/goals` | 建立 `{ title, description?, goalType?, status?, targetDate? }`;`goalType` 預設 `project`、`status` 預設 `active`;成功 201 |
 | PATCH | `/api/tasks/goals/:id` | 部分更新,欄位同 POST;`description`、`targetDate` 可以是 `null` |

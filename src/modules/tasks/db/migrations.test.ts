@@ -35,6 +35,7 @@ INSERT INTO task_reminder (habit_id, kind, time, created_at, updated_at) VALUES 
 INSERT INTO task_tag (id, name, created_at, updated_at) VALUES (1, 'garden', 0, 0);
 INSERT INTO task_tag_link (task_id, tag_id) VALUES (1, 1);
 INSERT INTO task_recurrence_rule_tag (rule_id, tag_id) VALUES (1, 1);
+INSERT INTO goal (title, goal_type, status, created_at) VALUES ('Grow tomatoes', 'project', 'active', 0);
 `
 
 test('最新的 migration 保留所有資料', () => {

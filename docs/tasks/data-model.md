@@ -141,6 +141,14 @@
 - `task_tag_link`:`taskId`、`tagId`,合起來是 PK,兩個外鍵都 `ON DELETE CASCADE`。
 - `task_recurrence_rule_tag`:`ruleId`、`tagId`,同上;規則的標籤範本。產生實例時複製;`updateRule` 收到 `tags` 時套到所有未完成、不在垃圾桶的實例。
 
+## `task_schedule`
+
+規則見 decisions §6c,業務邏輯在 `server/schedules.ts`,純函式在 `lib/schedule.ts`。一個任務可以有多段;沒有列 = 未排程。
+
+`id`、`taskId`(FK,`ON DELETE CASCADE`)、`date`(`YYYY-MM-DD`)、`startTime`(`HH:MM`)、`durationMinutes`(1–1440,CHECK;可以跨午夜)、`note`(可空,空白存 `null`)、`createdAt`、`updatedAt`(Unix 秒)。`date` 與 `startTime` 是本地的日期與時刻,不是絕對瞬間。
+
+任務進垃圾桶時排程留著但查不到、改不了,還原後回來。跟 `task.scheduledAt`、`task.durationMinutes`(沒有使用的舊欄位)無關。
+
 ## `task_checklist_item`
 
 任務底下的待辦項,**不是**任務——沒有截止日、不排程、不出現在任務清單查詢裡。

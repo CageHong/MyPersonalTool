@@ -401,3 +401,27 @@ export const goal = sqliteTable(
     check('goal_status_check', sql`${table.status} IN ('active', 'paused', 'achieved', 'dropped')`),
   ],
 )
+
+// 排程(docs/tasks/decisions.md §6c):一個任務可以排多段;沒有列 = 未排程
+export const taskSchedule = sqliteTable(
+  'task_schedule',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    taskId: integer('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    // 本地的日期與時刻(YYYY-MM-DD、HH:MM),不是絕對瞬間:計畫早上九點做,換時區還是早上九點
+    date: text('date').notNull(),
+    startTime: text('start_time').notNull(),
+    durationMinutes: integer('duration_minutes').notNull(),
+    // 屬於這一段時間,不屬於任務
+    note: text('note'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    index('task_schedule_date_idx').on(table.date),
+    index('task_schedule_task_idx').on(table.taskId),
+    check('task_schedule_duration_check', sql`${table.durationMinutes} BETWEEN 1 AND 1440`),
+  ],
+)

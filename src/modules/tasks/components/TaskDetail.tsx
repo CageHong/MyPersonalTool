@@ -6,6 +6,7 @@ import PriorityMenu from './PriorityMenu'
 import RecurrenceSummary, { useRecurrenceRule } from './RecurrenceSummary'
 import ReadOnlyChecklist from './ReadOnlyChecklist'
 import ReminderEditor from './ReminderEditor'
+import ScheduleEditor from './ScheduleEditor'
 import TagEditor from './TagEditor'
 import TaskChecklist from './TaskChecklist'
 import TaskSubtasks from './TaskSubtasks'
@@ -16,6 +17,7 @@ import { fieldMessage, type ApiError, type FieldErrors } from '@/modules/tasks/l
 import type { ListsResponse } from '@/modules/tasks/lib/lists'
 import type { RecurrenceRequest } from '@/modules/tasks/lib/recurrenceDraft'
 import { subtasksOf } from '@/modules/tasks/lib/subtasks'
+import type { Schedule, ScheduleHandlers } from '@/modules/tasks/lib/schedule'
 import { tagsOf, type Tag } from '@/modules/tasks/lib/tags'
 import { priorityLevel, type NewTask, type Task, type TaskPatch } from '@/modules/tasks/lib/tasks'
 import styles from './TaskDetail.module.css'
@@ -26,6 +28,9 @@ type Props = {
   // 全部任務:找子任務與母任務
   allTasks: Task[]
   tags: Tag[]
+  // 這個任務的排程;還沒載入是 undefined
+  schedules: Schedule[] | undefined
+  scheduleHandlers: ScheduleHandlers
   today: string
   lists: ListsResponse
   readOnly?: boolean
@@ -56,6 +61,8 @@ export default function TaskDetail({
   task,
   allTasks,
   tags,
+  schedules,
+  scheduleHandlers,
   today,
   lists,
   readOnly = false,
@@ -248,6 +255,7 @@ export default function TaskDetail({
     setFieldErrors((current) => {
       const next = { ...current }
       delete next.dueDate
+      delete next.schedules
       if (failure?.kind === 'fields') {
         Object.assign(next, failure.fields)
       }
@@ -400,7 +408,22 @@ export default function TaskDetail({
           </div>
         )}
         {fieldError('dueDate')}
+        {fieldError('schedules')}
       </div>
+
+      {/* 重複實例這一輪不能排程(decisions §6c) */}
+      {task.recurrenceRuleId === null && (
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>排程</span>
+          <ScheduleEditor
+            taskId={task.id}
+            schedules={schedules}
+            today={today}
+            dueDate={task.dueDate}
+            handlers={scheduleHandlers}
+          />
+        </div>
+      )}
 
       <div className={`${styles.field} ${styles.menuField}`}>
         <span className={styles.fieldLabel}>優先級</span>

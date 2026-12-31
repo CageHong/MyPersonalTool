@@ -45,6 +45,10 @@ const DISPLAY_FIELDS = [
   'goalType',
   'status',
   'targetDate',
+  'startTime',
+  'durationMinutes',
+  'note',
+  'schedules',
   'folderId',
   'items',
 ] as const
@@ -68,6 +72,9 @@ const FIELD_MESSAGES: Record<string, string> = {
   'weekdays.invalid_value': '星期格式不正確',
   'times.out_of_order': '順序不對,必須是早上 < 下午 < 晚上',
   'date.invalid_format': '日期格式不正確,要像 2026-09-18',
+  'startTime.invalid_format': '時刻格式不正確,要像 09:00',
+  'durationMinutes.invalid_value': '時長要是 1 到 1440 的整數(分鐘)',
+  'schedules.exists': '已經排進時間軸的任務不能重複,請先刪除它的排程',
   'date.in_past': '提醒時間已經過了,請選未來的時間',
   'date.not_scheduled': '今天沒有排定',
   'reminders.too_many': '最多只能設 5 則提醒',
@@ -116,6 +123,11 @@ export function habitMessage(code: GeneralCode): string {
 // 目標寫入的泛用錯誤。404 是「目標」不見了
 export function goalMessage(code: GeneralCode): string {
   return code === 'NOT_FOUND' ? '找不到這個目標' : generalMessage(code)
+}
+
+// 排程寫入的泛用錯誤。404 是那一段時間不見了
+export function scheduleMessage(code: GeneralCode): string {
+  return code === 'NOT_FOUND' ? '找不到這段排程,可能已經被刪除了' : generalMessage(code)
 }
 
 // 提醒與通知設定的泛用錯誤。404 是提醒或所屬項目不見了

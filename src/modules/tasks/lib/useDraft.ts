@@ -34,7 +34,8 @@ export function useDraft(
 
   return {
     value: draft ?? serverValue,
-    onFocus: () => setDraft(serverValue),
+    // 存失敗留下的草稿,再聚焦時接著改,不要被伺服器的值蓋掉
+    onFocus: () => setDraft((current) => current ?? serverValue),
     onChange: setDraft,
     onBlur: () => void blur(),
   }

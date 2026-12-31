@@ -111,7 +111,7 @@ describe('selectionListKey', () => {
     assert.equal(selectionListKey({ kind: 'view', view: 'inbox' }), 'inbox')
     assert.equal(selectionListKey({ kind: 'list', listId: 12 }), 'list:12')
     // 沒有分組排序設定的視圖
-    for (const view of ['habits', 'goals', 'reminders', 'trash'] as const) {
+    for (const view of ['schedule', 'habits', 'goals', 'reminders', 'trash'] as const) {
       assert.equal(selectionListKey({ kind: 'view', view }), null, view)
     }
   })

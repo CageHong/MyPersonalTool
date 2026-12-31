@@ -12,7 +12,7 @@ import {
   type DragStartEvent,
 } from '@dnd-kit/core'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation'
-import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
 import CategoryColumn from './CategoryColumn'
 import GoalDetail from './GoalDetail'
@@ -37,6 +37,7 @@ import TaskDetail from './TaskDetail'
 import TaskList from './TaskList'
 import TrashDetail from './TrashDetail'
 import TrashList from './TrashList'
+import WeekView from './WeekView'
 import styles from './ThreeColumnLayout.module.css'
 import {
   DEFAULT_LAYOUT,
@@ -59,6 +60,7 @@ import {
   NETWORK_ERROR,
   projectTodoMessage,
   readApiError,
+  scheduleMessage,
   tagMessage,
   trashMessage,
   type ApiError,
@@ -113,6 +115,8 @@ import {
 } from '@/modules/tasks/lib/reminders'
 import { DEFAULT_VIEW, earliestIncomplete, filterTasks, VIEWS, type ViewId } from '@/modules/tasks/lib/views'
 import { findSelectable } from '@/modules/tasks/lib/subtasks'
+import { addDays } from '@/modules/tasks/lib/date'
+import { parseWeek, type Schedule, type ScheduleHandlers } from '@/modules/tasks/lib/schedule'
 import type { Tag } from '@/modules/tasks/lib/tags'
 import type { NewTask, Task, TaskPatch } from '@/modules/tasks/lib/tasks'
 
@@ -122,6 +126,10 @@ function toGeneralMessage(failure: ApiError): string | null {
 }
 
 // 習慣的一般寫入失敗;欄位錯誤由右欄的欄位自己畫
+function toScheduleMessage(failure: ApiError): string | null {
+  return failure.kind === 'general' ? scheduleMessage(failure.code) : null
+}
+
 function toGoalMessage(failure: ApiError): string | null {
   return failure.kind === 'general' ? goalMessage(failure.code) : null
 }
@@ -303,6 +311,11 @@ export default function ThreeColumnLayout() {
   const [goals, setGoals] = useState<Goal[]>([])
   const [goalsLoading, setGoalsLoading] = useState(true)
 
+  // 排程:分別記住是哪一週、哪個任務的資料,切換後對不上就當成還沒載入
+  const [weekSchedules, setWeekSchedules] = useState<{ weekStart: string; items: Schedule[] } | null>(null)
+  const [unscheduledIds, setUnscheduledIds] = useState<number[]>([])
+  const [taskSchedules, setTaskSchedules] = useState<{ taskId: number; items: Schedule[] } | null>(null)
+
   const [notificationSettings, setNotificationSettings] = useState<NotificationSettings>(
     DEFAULT_NOTIFICATION_SETTINGS,
   )
@@ -410,7 +423,15 @@ export default function ThreeColumnLayout() {
   const selectedTask =
     view === 'trash'
       ? trashedTasks.find((task) => task.id === selectedId)
-      : findSelectable(tasks, visibleTasks, selectedId)
+      : view === 'schedule'
+        ? // 時間軸上有已完成的任務與重複實例,都要能選
+          tasks.find((task) => task.id === selectedId)
+        : findSelectable(tasks, visibleTasks, selectedId)
+
+  // 排程視圖的週:?week=YYYY-MM-DD(那一週的任何一天);沒有就是這一週
+  const weekStart = parseWeek(searchParams.get('week'), today)
+  const scheduleTaskId =
+    view !== 'trash' && selectedTask?.recurrenceRuleId === null ? selectedTask.id : null
 
   const displayHabits = habits.map((habit) => withOverride(habit, countOverrides.get(habit.id), today))
   // 習慣視圖的選取:?view=habits&habit=ID。其他視圖不讀這個參數
@@ -456,6 +477,18 @@ export default function ThreeColumnLayout() {
     [replaceParams],
   )
 
+  const handleSelectWeek = useCallback(
+    (next: string | null) =>
+      replaceParams((params) => {
+        if (next === null) {
+          params.delete('week')
+        } else {
+          params.set('week', next)
+        }
+      }),
+    [replaceParams],
+  )
+
   const handleSelectGoal = useCallback(
     (id: number) => replaceParams((params) => params.set('goal', String(id))),
     [replaceParams],
@@ -484,6 +517,7 @@ export default function ThreeColumnLayout() {
     (next: Selection) =>
       replaceParams((params) => {
         params.delete('tag')
+        params.delete('week')
         if (next.kind === 'tag') {
           params.set('view', 'tag')
           params.set('tag', String(next.tagId))
@@ -663,6 +697,10 @@ export default function ThreeColumnLayout() {
     }
     const targetId = selectedId
     replaceParams((params) => params.delete('task'))
+    if (view === 'schedule') {
+      tasksColumnRef.current?.focus()
+      return
+    }
     if (targetId !== null) {
       tasksColumnRef.current
         ?.querySelector<HTMLElement>(`li[data-task-id="${targetId}"] [data-task-control="row"]`)
@@ -1027,6 +1065,63 @@ export default function ThreeColumnLayout() {
       }
     })()
   }, [refetchHabits])
+
+  // 讀 ref 不讀閉包:寫入排在佇列裡,輪到它重抓時使用者可能已經換週或換任務
+  const scheduleQueryRef = useRef<{ weekStart: string | null; taskId: number | null }>({
+    weekStart: null,
+    taskId: null,
+  })
+  const refetchSchedules = useCallback(async (): Promise<ApiError | null> => {
+    const query = scheduleQueryRef.current
+    const urls: string[] = []
+    if (query.weekStart !== null) {
+      urls.push(
+        `/api/tasks/schedules?from=${query.weekStart}&to=${addDays(query.weekStart, 6)}`,
+        '/api/tasks/schedules/unscheduled',
+      )
+    }
+    if (query.taskId !== null) {
+      urls.push(`/api/tasks/schedules?taskId=${query.taskId}`)
+    }
+    const responses = await Promise.all(urls.map((url) => fetch(url)))
+    const failed = responses.find((response) => !response.ok)
+    if (failed !== undefined) {
+      return await readApiError(failed)
+    }
+    const results = (await Promise.all(responses.map((response) => response.json()))) as unknown[]
+    // 等待期間換過週或任務:這份是舊的,換的時候已經另外抓了
+    if (scheduleQueryRef.current !== query) {
+      return null
+    }
+    flushSync(() => {
+      if (query.weekStart !== null) {
+        setWeekSchedules({ weekStart: query.weekStart, items: results.shift() as Schedule[] })
+        setUnscheduledIds(results.shift() as number[])
+      }
+      if (query.taskId !== null) {
+        setTaskSchedules({ taskId: query.taskId, items: results.shift() as Schedule[] })
+      }
+    })
+    return null
+  }, [])
+
+  // 任務重抓後也要跟著:完成、刪除、改清單都會影響未排程的名單
+  useEffect(() => {
+    scheduleQueryRef.current = {
+      weekStart: view === 'schedule' ? weekStart : null,
+      taskId: scheduleTaskId,
+    }
+    void (async () => {
+      try {
+        const failure = await refetchSchedules()
+        if (failure !== null) {
+          setError(toScheduleMessage(failure))
+        }
+      } catch {
+        setError(generalMessage('NETWORK'))
+      }
+    })()
+  }, [refetchSchedules, scheduleTaskId, tasksVersion, view, weekStart])
 
   const refetchGoals = useCallback(async (): Promise<ApiError | null> => {
     const response = await fetch('/api/tasks/goals')
@@ -1535,6 +1630,31 @@ export default function ThreeColumnLayout() {
       }),
     [enqueue, refetchHabits, replaceParams],
   )
+
+  // 排程的寫入:排進同一條佇列,成功後重抓這一週與選取的任務,不做樂觀更新
+  const scheduleHandlers = useMemo<ScheduleHandlers>(() => {
+    const write = (path: string, method: 'POST' | 'PATCH' | 'DELETE', body?: object) =>
+      enqueue(async (): Promise<ApiError | null> => {
+        try {
+          const response = await fetch(`/api/tasks/schedules${path}`, {
+            method,
+            headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+            body: body === undefined ? undefined : JSON.stringify(body),
+          })
+          const failure = response.ok ? await refetchSchedules() : await readApiError(response)
+          setError(failure === null ? null : toScheduleMessage(failure))
+          return failure
+        } catch {
+          setError(generalMessage('NETWORK'))
+          return NETWORK_ERROR
+        }
+      })
+    return {
+      onCreate: (input) => write('', 'POST', input),
+      onUpdate: (id, patch) => write(`/${id}`, 'PATCH', patch),
+      onDelete: (id) => write(`/${id}`, 'DELETE'),
+    }
+  }, [enqueue, refetchSchedules])
 
   // 目標的寫入:排進同一條佇列,成功後整份重抓,不做樂觀更新
   const writeGoal = useCallback(
@@ -2428,15 +2548,17 @@ export default function ThreeColumnLayout() {
           aria-label={
             selection.kind === 'project'
               ? '專案待辦'
-              : view === 'habits'
-                ? '習慣清單'
-                : view === 'goals'
-                  ? '目標清單'
-                  : view === 'reminders'
-                    ? '提醒'
-                    : view === 'trash'
-                      ? '垃圾桶'
-                      : '任務清單'
+              : view === 'schedule'
+                ? '排程'
+                : view === 'habits'
+                  ? '習慣清單'
+                  : view === 'goals'
+                    ? '目標清單'
+                    : view === 'reminders'
+                      ? '提醒'
+                      : view === 'trash'
+                        ? '垃圾桶'
+                        : '任務清單'
           }
           className={
             effective.rightCollapsed || view === 'reminders'
@@ -2474,6 +2596,22 @@ export default function ThreeColumnLayout() {
             onOpenTask={handleOpenTaskFromReminders}
             onOpenHabit={handleOpenHabitFromReminders}
             leftToggle={leftToggle}
+          />
+        ) : view === 'schedule' ? (
+          <WeekView
+            weekStart={weekStart}
+            today={today}
+            tasks={tasks}
+            schedules={weekSchedules?.weekStart === weekStart ? weekSchedules.items : []}
+            unscheduledIds={unscheduledIds}
+            loading={loading || weekSchedules === null}
+            error={error}
+            selectedId={selectedId}
+            onSelect={handleSelect}
+            onWeek={handleSelectWeek}
+            handlers={scheduleHandlers}
+            leftToggle={leftToggle}
+            rightToggle={drawerOpen ? undefined : rightToggle}
           />
         ) : view === 'habits' ? (
           <HabitList
@@ -2649,6 +2787,12 @@ export default function ThreeColumnLayout() {
               task={selectedTask}
               allTasks={tasks}
               tags={tags}
+              schedules={
+                taskSchedules !== null && taskSchedules.taskId === selectedTask?.id
+                  ? taskSchedules.items
+                  : undefined
+              }
+              scheduleHandlers={scheduleHandlers}
               onSelect={handleSelect}
               onToggle={handleToggle}
               onCreate={handleCreate}

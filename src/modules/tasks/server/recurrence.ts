@@ -3,6 +3,7 @@ import { db } from '../db'
 import { task, taskChecklistItem, taskList, taskRecurrenceRule, taskRecurrenceRuleChecklistItem, taskReminder } from '../db/schema'
 import { addDaysUtc, expandRule, firstOccurrence, FREQS, type Freq, type RecurrenceSpec } from '../lib/recurrence'
 import { NotFoundError, ValidationError } from './errors'
+import { hasSchedules } from './schedules'
 import { detachTrashedSubtasks, hasLiveSubtasks } from './subtasks'
 import { applyRuleTagsToInstances, resolveTagNames, ruleTagIds, sameIds, setRuleTags, setTaskTags, taskTagIds } from './tags'
 import { isCalendarDate, PRIORITY_VALUES } from './validation'
@@ -290,6 +291,10 @@ export function createRuleFromTask(
     }
     if (hasLiveSubtasks(tx, taskId)) {
       throw new ValidationError({ subtasks: 'exists' })
+    }
+    // 重複實例這一輪不能排程(decisions §6c),先把排程刪掉才能重複
+    if (hasSchedules(tx, taskId)) {
+      throw new ValidationError({ schedules: 'exists' })
     }
 
     const first = firstOccurrence(normalizedSpec)

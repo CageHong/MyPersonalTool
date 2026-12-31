@@ -1,8 +1,8 @@
 import { addDays } from './date'
 import type { Task } from './tasks'
 
-// habits、goals、reminders、trash 不是一般任務清單的查詢條件:中欄與右欄各有對應元件
-export type ViewId = 'today' | 'next7' | 'open' | 'done' | 'inbox' | 'habits' | 'goals' | 'reminders' | 'trash'
+// schedule、habits、goals、reminders、trash 不是一般任務清單的查詢條件:中欄與右欄各有對應元件
+export type ViewId = 'today' | 'next7' | 'open' | 'done' | 'inbox' | 'schedule' | 'habits' | 'goals' | 'reminders' | 'trash'
 
 export type TaskScope = ViewId | { listId: number } | { tagId: number }
 
@@ -13,6 +13,7 @@ export const VIEWS: { id: ViewId; label: string }[] = [
   { id: 'open', label: '全部未完成' },
   { id: 'done', label: '已完成' },
   { id: 'inbox', label: '收集箱' },
+  { id: 'schedule', label: '排程' },
   { id: 'habits', label: '習慣' },
   { id: 'goals', label: '目標' },
   { id: 'reminders', label: '提醒' },
@@ -154,7 +155,8 @@ function filterByScope(
       return active.filter((task) => task.completedAt === null)
     case 'done':
       return active.filter((task) => task.completedAt !== null)
-    // 習慣、目標、提醒、垃圾桶視圖不走一般任務清單篩選;回空陣列
+    // 排程、習慣、目標、提醒、垃圾桶視圖不走一般任務清單篩選;回空陣列
+    case 'schedule':
     case 'habits':
     case 'goals':
     case 'reminders':
