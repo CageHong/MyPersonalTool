@@ -9,6 +9,7 @@ import type { ApiError } from '@/modules/tasks/lib/errors'
 import type { ListsResponse } from '@/modules/tasks/lib/lists'
 import { nestedIds, type Section, type ViewSettings } from '@/modules/tasks/lib/listView'
 import { subtaskProgress } from '@/modules/tasks/lib/subtasks'
+import { tagsOf, type Tag } from '@/modules/tasks/lib/tags'
 import type { NewTask, Task } from '@/modules/tasks/lib/tasks'
 import type { ViewId } from '@/modules/tasks/lib/views'
 
@@ -88,7 +89,10 @@ type Props = {
   selectionKey: string
   title: string
   view: ViewId | null
-  defaults: { dueDate: string | null; listId: number | null }
+  defaults: { dueDate: string | null; listId: number | null; tags?: string[] }
+  // 全部標籤;在標籤視圖裡不重複顯示 currentTagId 那一個
+  tags: Tag[]
+  currentTagId: number | null
   archived?: boolean
   onUnarchive?: () => void
   lists: ListsResponse
@@ -119,6 +123,8 @@ export default function TaskList({
   title,
   view,
   defaults,
+  tags,
+  currentTagId,
   archived = false,
   onUnarchive,
   lists,
@@ -195,6 +201,10 @@ export default function TaskList({
   // 子任務自己一列時才標母任務的名稱;縮排的已經在母任務底下
   const parentTitleOf = (task: Task) =>
     task.parentTaskId === null ? undefined : latestById.get(task.parentTaskId)?.title
+  const tagNamesOf = (task: Task) =>
+    tagsOf(task, tags)
+      .filter((tag) => tag.id !== currentTagId)
+      .map((tag) => tag.name)
   const blocks = toBlocks(withExiting(tasks, exiting), sections)
 
   function handleItemContextMenu(task: Task, event: MouseEvent<HTMLLIElement>) {
@@ -302,6 +312,7 @@ export default function TaskList({
                       nested={exitingNested.has(task.id)}
                       parentTitle={exitingNested.has(task.id) ? undefined : parentTitleOf(task)}
                       progress={progressById.get(task.id)}
+                      tagNames={tagNamesOf(task)}
                       onSelect={onSelect}
                       onToggle={onToggle}
                       motion="exiting"
@@ -316,6 +327,7 @@ export default function TaskList({
                       nested={nested.has(task.id)}
                       parentTitle={nested.has(task.id) ? undefined : parentTitleOf(task)}
                       progress={progressById.get(task.id)}
+                      tagNames={tagNamesOf(task)}
                       readOnly={archived}
                       onSelect={onSelect}
                       onToggle={onToggle}

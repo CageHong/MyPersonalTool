@@ -4,7 +4,7 @@ import type { Task } from './tasks'
 // habits、reminders、trash 不是一般任務清單的查詢條件:中欄與右欄各有對應元件
 export type ViewId = 'today' | 'next7' | 'open' | 'done' | 'inbox' | 'habits' | 'reminders' | 'trash'
 
-export type TaskScope = ViewId | { listId: number }
+export type TaskScope = ViewId | { listId: number } | { tagId: number }
 
 // 順序即分類欄的顯示順序(inbox 在智慧檢視之後;reminders 與 trash 在左欄底部,trash 在最後)
 export const VIEWS: { id: ViewId; label: string }[] = [
@@ -122,7 +122,7 @@ function filterByScope(
   today: string,
   archivedListIds: ReadonlySet<number>,
 ): Task[] {
-  if (typeof scope === 'object') {
+  if (typeof scope === 'object' && 'listId' in scope) {
     return tasks.filter((task) => task.completedAt === null && task.listId === scope.listId)
   }
 
@@ -132,6 +132,10 @@ function filterByScope(
 
   // 歸檔清單裡的任務不出現在今天、未來 7 天、全部未完成、已完成(decisions §6i)
   const active = tasks.filter((task) => task.listId === null || !archivedListIds.has(task.listId))
+
+  if (typeof scope === 'object') {
+    return active.filter((task) => task.completedAt === null && task.tagIds.includes(scope.tagId))
+  }
 
   switch (scope) {
     // 逾期的要留在今天,所以是 <= 而不是 ===

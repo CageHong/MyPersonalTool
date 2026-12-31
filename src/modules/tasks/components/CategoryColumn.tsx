@@ -29,6 +29,7 @@ import {
   type SidebarHover,
 } from '@/modules/tasks/lib/sidebarDrop'
 import type { ProjectTodoSummary } from '@/modules/tasks/lib/projectTodos'
+import { sortTags, type Tag } from '@/modules/tasks/lib/tags'
 import type { Task } from '@/modules/tasks/lib/tasks'
 import type { ViewId } from '@/modules/tasks/lib/views'
 import styles from './CategoryColumn.module.css'
@@ -51,6 +52,17 @@ type NameDialogState =
   | { kind: 'create-folder' }
   | { kind: 'rename-list'; id: number; initialName: string }
   | { kind: 'rename-folder'; id: number; initialName: string }
+  | { kind: 'create-tag' }
+  | { kind: 'rename-tag'; id: number; initialName: string }
+
+const NAME_DIALOG_TITLES: Record<NameDialogState['kind'], string> = {
+  'create-list': '新增清單',
+  'create-folder': '新增資料夾',
+  'create-tag': '新增標籤',
+  'rename-list': '重新命名清單',
+  'rename-folder': '重新命名資料夾',
+  'rename-tag': '重新命名標籤',
+}
 
 type Props = {
   selection: Selection
@@ -77,6 +89,10 @@ type Props = {
   onCreateFolder: (name: string) => Promise<ApiError | null>
   onUpdateFolder: (id: number, name: string) => Promise<ApiError | null>
   onDeleteFolder: (id: number) => Promise<ApiError | null>
+  tags: Tag[]
+  onCreateTag: (name: string) => Promise<ApiError | null>
+  onUpdateTag: (id: number, name: string) => Promise<ApiError | null>
+  onDeleteTag: (id: number) => Promise<ApiError | null>
   projectTodosConfigured: boolean
   projectTodos: ProjectTodoSummary[]
 }
@@ -312,6 +328,10 @@ export default function CategoryColumn({
   onCreateFolder,
   onUpdateFolder,
   onDeleteFolder,
+  tags,
+  onCreateTag,
+  onUpdateTag,
+  onDeleteTag,
   projectTodosConfigured,
   projectTodos,
 }: Props) {
@@ -351,6 +371,7 @@ export default function CategoryColumn({
   const dialogTriggerRef = useRef<HTMLElement | null>(null)
 
   const [nameDialog, setNameDialog] = useState<NameDialogState | null>(null)
+  const [deletingTag, setDeletingTag] = useState<Tag | null>(null)
   const [deletingList, setDeletingList] = useState<TaskList | null>(null)
 
   function openManageFromButton(target: ManageTarget, button: HTMLButtonElement) {
@@ -397,6 +418,9 @@ export default function CategoryColumn({
       ? 0
       : trashCountOnDeleteList(tasks, deletingList.id, today, activeRuleIds)
 
+  const taggedCount =
+    deletingTag === null ? 0 : tasks.filter((task) => task.tagIds.includes(deletingTag.id)).length
+
   function renderArchivedListRow(list: TaskList) {
     const current = isListCurrent(list.id)
     const rowClasses = [styles.itemRow, styles.indented, current ? styles.current : '']
@@ -433,23 +457,9 @@ export default function CategoryColumn({
     <div className={styles.column}>
       <ListNameDialog
         open={nameDialog !== null}
-        title={
-          nameDialog?.kind === 'create-list'
-            ? '新增清單'
-            : nameDialog?.kind === 'create-folder'
-              ? '新增資料夾'
-              : nameDialog?.kind === 'rename-list'
-                ? '重新命名清單'
-                : '重新命名資料夾'
-        }
-        initialName={
-          nameDialog?.kind === 'rename-list' || nameDialog?.kind === 'rename-folder'
-            ? nameDialog.initialName
-            : ''
-        }
-        confirmLabel={
-          nameDialog?.kind === 'create-list' || nameDialog?.kind === 'create-folder' ? '建立' : '儲存'
-        }
+        title={nameDialog === null ? '' : NAME_DIALOG_TITLES[nameDialog.kind]}
+        initialName={nameDialog !== null && 'initialName' in nameDialog ? nameDialog.initialName : ''}
+        confirmLabel={nameDialog !== null && 'initialName' in nameDialog ? '儲存' : '建立'}
         onSubmit={(name) => {
           if (nameDialog === null) {
             return Promise.resolve(null)
@@ -463,6 +473,10 @@ export default function CategoryColumn({
               return onUpdateList(nameDialog.id, { name })
             case 'rename-folder':
               return onUpdateFolder(nameDialog.id, name)
+            case 'create-tag':
+              return onCreateTag(name)
+            case 'rename-tag':
+              return onUpdateTag(nameDialog.id, name)
           }
         }}
         onCancel={() => setNameDialog(null)}
@@ -488,6 +502,25 @@ export default function CategoryColumn({
         triggerRef={dialogTriggerRef}
       />
 
+      <ConfirmDialog
+        open={deletingTag !== null}
+        title={`刪除標籤「${deletingTag?.name ?? ''}」?`}
+        description={
+          taggedCount > 0
+            ? `會從 ${taggedCount} 筆任務上拿掉,任務本身不受影響。標籤刪除後無法復原。`
+            : '標籤刪除後無法復原。'
+        }
+        confirmLabel="刪除"
+        onConfirm={async () => {
+          if (deletingTag !== null) {
+            await onDeleteTag(deletingTag.id)
+          }
+          setDeletingTag(null)
+        }}
+        onCancel={() => setDeletingTag(null)}
+        triggerRef={dialogTriggerRef}
+      />
+
       <ListManageMenu
         target={manageState?.target ?? null}
         position={manageState?.position ?? null}
@@ -496,6 +529,8 @@ export default function CategoryColumn({
         onRename={(target) => {
           if (target.type === 'list') {
             setNameDialog({ kind: 'rename-list', id: target.list.id, initialName: target.list.name })
+          } else if (target.type === 'tag') {
+            setNameDialog({ kind: 'rename-tag', id: target.tag.id, initialName: target.tag.name })
           } else {
             setNameDialog({
               kind: 'rename-folder',
@@ -509,6 +544,8 @@ export default function CategoryColumn({
         onDelete={(target) => {
           if (target.type === 'list') {
             setDeletingList(target.list)
+          } else if (target.type === 'tag') {
+            setDeletingTag(target.tag)
           } else {
             void onDeleteFolder(target.folder.id)
           }
@@ -700,6 +737,58 @@ export default function CategoryColumn({
             </div>
           </>
         )}
+
+        <div className={styles.separator} role="separator" />
+
+        <div className={styles.listsSection}>
+          <div className={styles.sectionHeader}>
+            <span className={styles.sectionTitle}>標籤</span>
+            <button
+              type="button"
+              className={styles.addButton}
+              aria-label="新增標籤"
+              onClick={(event) => {
+                dialogTriggerRef.current = event.currentTarget
+                setNameDialog({ kind: 'create-tag' })
+              }}
+            >
+              ＋
+            </button>
+          </div>
+          {sortTags(tags).map((tag) => {
+            const current = selection.kind === 'tag' && selection.tagId === tag.id
+            const count = counts.get(`tag:${tag.id}`)
+            return (
+              <div
+                key={tag.id}
+                className={
+                  current
+                    ? `${styles.itemRow} ${styles.topLevelGap} ${styles.current}`
+                    : `${styles.itemRow} ${styles.topLevelGap}`
+                }
+                onContextMenu={(event) => openManageFromContextMenu({ type: 'tag', tag }, event)}
+              >
+                <button
+                  type="button"
+                  className={styles.rowButton}
+                  onClick={() => onSelect({ kind: 'tag', tagId: tag.id })}
+                  aria-current={current}
+                >
+                  <span className={styles.rowLabel}>#{tag.name}</span>
+                  {count !== undefined && <span className={styles.count}>{count}</span>}
+                </button>
+                <button
+                  type="button"
+                  className={styles.moreButton}
+                  aria-label={`管理標籤「${tag.name}」`}
+                  onClick={(event) => openManageFromButton({ type: 'tag', tag }, event.currentTarget)}
+                >
+                  ⋯
+                </button>
+              </div>
+            )
+          })}
+        </div>
 
         <div className={styles.separator} role="separator" />
 

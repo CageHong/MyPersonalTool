@@ -1,5 +1,6 @@
 import { listKeyOf, type ListKey } from './listView'
 import { PROJECT_TODO_ID_PATTERN, type ProjectTodoSummary } from './projectTodos'
+import type { Tag } from './tags'
 import type { Task } from './tasks'
 import { DEFAULT_VIEW, filterTasks, parseView, type ViewId } from './views'
 
@@ -30,6 +31,7 @@ export type ListsResponse = {
 export type Selection =
   | { kind: 'view'; view: ViewId }
   | { kind: 'list'; listId: number }
+  | { kind: 'tag'; tagId: number }
   | { kind: 'project'; projectId: string }
 
 export type SidebarNode =
@@ -74,6 +76,10 @@ export function parseSelection(params: URLSearchParams): Selection {
     const listId = parsePositiveInt(params.get('list'))
     return listId !== null ? { kind: 'list', listId } : { kind: 'view', view: DEFAULT_VIEW }
   }
+  if (rawView === 'tag') {
+    const tagId = parsePositiveInt(params.get('tag'))
+    return tagId !== null ? { kind: 'tag', tagId } : { kind: 'view', view: DEFAULT_VIEW }
+  }
   if (rawView === 'project') {
     const projectId = params.get('project')
     return projectId !== null && PROJECT_TODO_ID_PATTERN.test(projectId)
@@ -92,6 +98,13 @@ export function resolveSelection(selection: Selection, lists: ListsResponse): Se
     lists.lists.some((list) => list.id === selection.listId) ||
     lists.archived.some((list) => list.id === selection.listId)
   return exists ? selection : { kind: 'view', view: DEFAULT_VIEW }
+}
+
+// 確認選取的標籤存在;已被刪除時回到預設視圖
+export function resolveTagSelection(selection: Selection, tags: Tag[]): Selection {
+  return selection.kind !== 'tag' || tags.some((tag) => tag.id === selection.tagId)
+    ? selection
+    : { kind: 'view', view: DEFAULT_VIEW }
 }
 
 // 確認選取的專案存在且已設定專案待辦;否則回到預設視圖
@@ -115,6 +128,9 @@ export function selectionListKey(selection: Selection): ListKey | null {
   if (selection.kind === 'list') {
     return `list:${selection.listId}`
   }
+  if (selection.kind === 'tag') {
+    return `tag:${selection.tagId}`
+  }
   if (selection.kind === 'project') {
     return null
   }
@@ -129,7 +145,7 @@ export function newTaskDefaults(
   if (selection.kind === 'list') {
     return { dueDate: null, listId: selection.listId }
   }
-  if (selection.kind === 'project') {
+  if (selection.kind === 'project' || selection.kind === 'tag') {
     return { dueDate: null, listId: null }
   }
   if (selection.view === 'today' || selection.view === 'next7') {
@@ -186,6 +202,7 @@ export function sidebarCounts(
   tasks: Task[],
   response: ListsResponse,
   today: string,
+  tags: Tag[] = [],
 ): Map<string, number> {
   const archivedListIds = new Set(response.archived.map((list) => list.id))
   const counts = new Map<string, number>()
@@ -201,6 +218,13 @@ export function sidebarCounts(
     const count = filterTasks(tasks, { listId: list.id }, today, archivedListIds).tasks.length
     if (count > 0) {
       counts.set(`list:${list.id}`, count)
+    }
+  }
+
+  for (const tag of tags) {
+    const count = filterTasks(tasks, { tagId: tag.id }, today, archivedListIds).tasks.length
+    if (count > 0) {
+      counts.set(`tag:${tag.id}`, count)
     }
   }
 

@@ -19,6 +19,7 @@ paths:
 | checklist | `docs/tasks/ui/checklist.md` |
 | 重複任務、日期選單 | `docs/tasks/ui/recurrence.md` |
 | 子任務 | `docs/tasks/ui/subtasks.md` |
+| 標籤 | `docs/tasks/ui/tags.md` |
 | 習慣 | `docs/tasks/ui/habits.md` |
 | 某條規則「為什麼這樣定」 | `docs/tasks/decisions.md`(平台層級的在 `docs/platform/decisions.md`) |
 | 還沒做的事、已知問題、開發順序 | `docs/tasks/backlog.md` |
@@ -59,6 +60,6 @@ paths:
 
 ## 之後才做(現在不要提出實作)
 
-標籤、目標(goal)、清單動態、排程視圖(C1–C3)、批量選取與刪除。
+目標(goal)、清單動態、排程視圖(C1–C3)、批量選取與刪除。
 
 細節與開發順序見 `docs/tasks/backlog.md`,決策見 `docs/tasks/decisions.md` §6c、§6e。

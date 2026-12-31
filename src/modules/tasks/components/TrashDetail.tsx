@@ -6,6 +6,7 @@ import { useRecurrenceRule } from './RecurrenceSummary'
 import { formatListDate, formatListDay, formatLongDate } from '@/modules/tasks/lib/date'
 import { type ApiError } from '@/modules/tasks/lib/errors'
 import { describeRule } from '@/modules/tasks/lib/recurrence'
+import { tagsOf, type Tag } from '@/modules/tasks/lib/tags'
 import { subtasksOf } from '@/modules/tasks/lib/subtasks'
 import { priorityLevel, type Task } from '@/modules/tasks/lib/tasks'
 import { localDate } from '@/platform/date'
@@ -15,6 +16,7 @@ import styles from './TrashDetail.module.css'
 type Props = {
   task: Task | undefined
   trashedTasks: Task[]
+  tags: Tag[]
   today: string
   tasksVersion: number
   onRestore: (id: number) => Promise<ApiError | null>
@@ -32,6 +34,7 @@ export default function TrashDetail({ task, ...rest }: Props) {
 function TrashDetailContent({
   task,
   trashedTasks,
+  tags,
   today,
   tasksVersion,
   onRestore,
@@ -47,6 +50,7 @@ function TrashDetailContent({
   // 永久刪除會帶走垃圾桶裡的全部子任務;還原只帶回跟著它一起丟進來的
   const subtasks = subtasksOf(trashedTasks, task.id)
   const carried = subtasks.filter((item) => item.deletedByParent)
+  const taskTags = tagsOf(task, tags)
   const parentTrashed =
     task.parentTaskId !== null && trashedTasks.some((item) => item.id === task.parentTaskId)
 
@@ -141,6 +145,13 @@ function TrashDetailContent({
         <span className={styles.fieldLabel}>優先級</span>
         <p className={level !== undefined ? styles.value : styles.muted}>{level?.label ?? '無'}</p>
       </div>
+
+      {taskTags.length > 0 && (
+        <div className={styles.field}>
+          <span className={styles.fieldLabel}>標籤</span>
+          <p className={styles.value}>{taskTags.map((tag) => `#${tag.name}`).join(' ')}</p>
+        </div>
+      )}
 
       <div className={styles.field}>
         <span className={styles.fieldLabel}>置頂</span>

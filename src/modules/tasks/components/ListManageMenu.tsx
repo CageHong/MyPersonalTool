@@ -1,10 +1,12 @@
 import { useEffect, useId, useRef } from 'react'
 import type { ListFolder, TaskList } from '@/modules/tasks/lib/lists'
+import type { Tag } from '@/modules/tasks/lib/tags'
 import styles from './ListManageMenu.module.css'
 
 export type ManageTarget =
   | { type: 'list'; list: TaskList }
   | { type: 'folder'; folder: ListFolder }
+  | { type: 'tag'; tag: Tag }
 
 type Props = {
   target: ManageTarget | null
@@ -61,15 +63,16 @@ export default function ListManageMenu({
     left: `${Math.min(position.left, typeof window !== 'undefined' ? window.innerWidth - 180 : position.left)}px`,
   }
 
-  if (target.type === 'folder') {
-    const { folder } = target
+  if (target.type === 'folder' || target.type === 'tag') {
+    const label =
+      target.type === 'folder' ? `管理資料夾「${target.folder.name}」` : `管理標籤「${target.tag.name}」`
     return (
       <div
         ref={menuRef}
         className={styles.menu}
         style={style}
         role="menu"
-        aria-label={`管理資料夾「${folder.name}」`}
+        aria-label={label}
       >
         <button
           type="button"

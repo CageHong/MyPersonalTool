@@ -66,6 +66,17 @@
   text-overflow: ellipsis;
 }
 
+/* 標籤:空間不夠時先縮標籤,再截標題 */
+.tags {
+  flex-shrink: 100;
+  min-width: 0;
+  color: var(--color-row-meta);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .progress {
   color: var(--color-row-meta);
   font-size: var(--text-sm);

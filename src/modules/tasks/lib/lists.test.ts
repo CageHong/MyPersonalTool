@@ -34,6 +34,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     recurrenceRuleId: null,
     occurrenceDate: null,
     parentTaskId: null,
+    tagIds: [],
     listId: null,
     ...overrides,
   }

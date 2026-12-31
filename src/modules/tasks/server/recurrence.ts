@@ -4,6 +4,7 @@ import { task, taskChecklistItem, taskList, taskRecurrenceRule, taskRecurrenceRu
 import { addDaysUtc, expandRule, firstOccurrence, FREQS, type Freq, type RecurrenceSpec } from '../lib/recurrence'
 import { NotFoundError, ValidationError } from './errors'
 import { detachTrashedSubtasks, hasLiveSubtasks } from './subtasks'
+import { applyRuleTagsToInstances, resolveTagNames, ruleTagIds, sameIds, setRuleTags, setTaskTags, taskTagIds } from './tags'
 import { isCalendarDate, PRIORITY_VALUES } from './validation'
 
 export type RecurrenceRule = typeof taskRecurrenceRule.$inferSelect
@@ -36,6 +37,8 @@ export type UpdateRuleChanges = {
   priority?: number | null
   excludeFromSummary?: boolean
   listId?: number | null
+  // 標籤名稱,整份取代;套用到所有未完成的實例
+  tags?: string[]
   checklist?: string[]
 }
 
@@ -187,6 +190,7 @@ function fillRule(tx: Tx, rule: RecurrenceRule, today: string): void {
   }
 
   const templateTitles = selectTemplateTitles(tx, rule.id)
+  const tagIds = ruleTagIds(tx, rule.id)
   for (const date of expandRule(toSpec(rule), from, end)) {
     // 欄位填法同 createTask;時間類欄位規則還沒有,留 null
     const [created] = tx
@@ -216,6 +220,7 @@ function fillRule(tx: Tx, rule: RecurrenceRule, today: string): void {
       continue
     }
 
+    setTaskTags(tx, created.id, tagIds)
     const timestamp = now()
     templateTitles.forEach((title, position) => {
       tx.insert(taskChecklistItem)
@@ -313,6 +318,8 @@ export function createRuleFromTask(
       })
       .returning()
       .all()
+
+    setRuleTags(tx, rule.id, taskTagIds(tx, taskId))
 
     const sourceItems = tx
       .select({ title: taskChecklistItem.title })
@@ -437,8 +444,12 @@ export function updateRule(
     const listChanged = nextListId !== existing.listId
     const ruleChanged = scheduleChanged || contentChanged || listChanged
 
+    const currentTagIds = ruleTagIds(tx, ruleId)
+    const nextTagIds = changes.tags === undefined ? currentTagIds : resolveTagNames(tx, changes.tags)
+    const tagsChanged = !sameIds(nextTagIds, currentTagIds)
+
     // 沒有實際變化就不重生實例(上面的補齊照常保留)
-    if (!ruleChanged && !templateChanged) {
+    if (!ruleChanged && !templateChanged && !tagsChanged) {
       return selectRuleDetail(tx, ruleId)
     }
 
@@ -451,6 +462,11 @@ export function updateRule(
         .where(eq(taskRecurrenceRuleChecklistItem.ruleId, ruleId))
         .run()
       insertTemplate(tx, ruleId, nextTemplate)
+    }
+
+    if (tagsChanged) {
+      setRuleTags(tx, ruleId, nextTagIds)
+      applyRuleTagsToInstances(tx, ruleId, nextTagIds)
     }
 
     // listId 獨立於 contentKeys:所有未完成、不在垃圾桶的實例(含今天與逾期)一併移動(decisions §6i)

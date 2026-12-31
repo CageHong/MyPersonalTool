@@ -40,6 +40,7 @@ const DISPLAY_FIELDS = [
   'kind',
   'time',
   'listId',
+  'tags',
   'folderId',
   'items',
 ] as const
@@ -51,6 +52,10 @@ const FIELD_MESSAGES: Record<string, string> = {
   'dueDate.invalid_format': '日期格式不正確,要像 2026-09-18',
   'priority.invalid_value': '優先級只能是無、低、中、高',
   'name.required': '名稱不能空白',
+  'name.taken': '已經有同名的標籤',
+  'name.too_long': '名稱最多 30 個字',
+  'tags.invalid_value': '標籤名稱不能空白,最多 30 個字',
+  'tags.not_allowed': '重複任務的標籤要改在規則上,請重新整理後再試',
   'target.invalid_value': '目標次數要是 1 以上的整數;留空代表只記錄次數',
   'unit.invalid_value': '單位最多 10 個字',
   'step.invalid_value': '每次增減要是 1 以上的整數',
@@ -116,6 +121,11 @@ export function trashMessage(code: GeneralCode): string {
 // 自訂清單寫入的泛用錯誤。404 代表清單可能已被刪除
 export function listMessage(code: GeneralCode): string {
   return code === 'NOT_FOUND' ? '找不到這個清單,可能已經被刪除了' : generalMessage(code)
+}
+
+// 標籤寫入的泛用錯誤。404 代表標籤可能已被刪除
+export function tagMessage(code: GeneralCode): string {
+  return code === 'NOT_FOUND' ? '找不到這個標籤,可能已經被刪除了' : generalMessage(code)
 }
 
 // 清單資料夾寫入的泛用錯誤。404 代表資料夾可能已被刪除

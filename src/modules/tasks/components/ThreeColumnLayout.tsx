@@ -56,6 +56,7 @@ import {
   NETWORK_ERROR,
   projectTodoMessage,
   readApiError,
+  tagMessage,
   trashMessage,
   type ApiError,
 } from '@/modules/tasks/lib/errors'
@@ -66,6 +67,7 @@ import {
   parseStoredListsCollapse,
   resolveProjectSelection,
   resolveSelection,
+  resolveTagSelection,
   selectionListKey,
   sidebarCounts,
   sidebarTree,
@@ -107,6 +109,7 @@ import {
 } from '@/modules/tasks/lib/reminders'
 import { DEFAULT_VIEW, earliestIncomplete, filterTasks, VIEWS, type ViewId } from '@/modules/tasks/lib/views'
 import { findSelectable } from '@/modules/tasks/lib/subtasks'
+import type { Tag } from '@/modules/tasks/lib/tags'
 import type { NewTask, Task, TaskPatch } from '@/modules/tasks/lib/tasks'
 
 // 泛用錯誤才有整段訊息可顯示;欄位錯誤由出錯的欄位自己畫在下面
@@ -247,6 +250,8 @@ export default function ThreeColumnLayout() {
   const searchParams = useSearchParams()
 
   const [tasks, setTasks] = useState<Task[]>([])
+  // 跟著任務一起重抓:右欄加標籤時伺服器可能順便建立新標籤
+  const [tags, setTags] = useState<Tag[]>([])
   // 每次重抓任務清單就加一。右欄的規則跟著它重抓:停止、修改規則時任務本身的欄位不變,
   // 只靠 tasks 的內容看不出規則變了
   const [tasksVersion, setTasksVersion] = useState(0)
@@ -301,9 +306,12 @@ export default function ThreeColumnLayout() {
   const today = useToday()
   const rawSelection = parseSelection(searchParams)
   const listResolvedSelection = listsLoading ? rawSelection : resolveSelection(rawSelection, lists)
-  const selection = projectTodosLoading
+  const tagResolvedSelection = loading
     ? listResolvedSelection
-    : resolveProjectSelection(listResolvedSelection, projectTodos, projectTodosConfigured)
+    : resolveTagSelection(listResolvedSelection, tags)
+  const selection = projectTodosLoading
+    ? tagResolvedSelection
+    : resolveProjectSelection(tagResolvedSelection, projectTodos, projectTodosConfigured)
   const view = selection.kind === 'view' ? selection.view : null
   const activeProjectId = selection.kind === 'project' ? selection.projectId : null
 
@@ -319,6 +327,8 @@ export default function ThreeColumnLayout() {
       ? (lists.lists.find((l) => l.id === selection.listId) ??
         lists.archived.find((l) => l.id === selection.listId))
       : undefined
+  const selectedTag =
+    selection.kind === 'tag' ? tags.find((tag) => tag.id === selection.tagId) : undefined
   const isArchivedList = selectedList?.archivedAt != null
   const archivedListIds = new Set(lists.archived.map((l) => l.id))
   const selectionKey =
@@ -326,15 +336,23 @@ export default function ThreeColumnLayout() {
       ? `list:${selection.listId}`
       : selection.kind === 'project'
         ? `project:${selection.projectId}`
-        : selection.view
+        : selection.kind === 'tag'
+          ? `tag:${selection.tagId}`
+          : selection.view
   const taskListTitle =
     selection.kind === 'list'
       ? (selectedList?.name ?? '')
       : selection.kind === 'project'
         ? ''
-        : (VIEWS.find((item) => item.id === selection.view)?.label ?? '')
-  const newTaskDefaultValues = newTaskDefaults(selection, today)
-  const sidebarCountMap = sidebarCounts(tasks, lists, today)
+        : selection.kind === 'tag'
+          ? `#${selectedTag?.name ?? ''}`
+          : (VIEWS.find((item) => item.id === selection.view)?.label ?? '')
+  // 在標籤視圖新增的任務帶著這個標籤
+  const newTaskDefaultValues = {
+    ...newTaskDefaults(selection, today),
+    tags: selectedTag === undefined ? undefined : [selectedTag.name],
+  }
+  const sidebarCountMap = sidebarCounts(tasks, lists, today, tags)
   const activeRuleIds = new Set(recurrenceRules.map((rule) => rule.id))
 
   // 垃圾桶清單:進入 trash 視圖才抓取,不與一般任務混在同一個 state。
@@ -358,7 +376,9 @@ export default function ThreeColumnLayout() {
       ? { listId: selection.listId }
       : selection.kind === 'project'
         ? 'open'
-        : selection.view
+        : selection.kind === 'tag'
+          ? { tagId: selection.tagId }
+          : selection.view
   const { tasks: visibleTasks, overdueCounts } = filterTasks(tasks, scope, today, archivedListIds)
 
   // 分組、排序、置頂只決定畫面上的區塊與順序,不改變「看得到哪些任務」;選取仍從 visibleTasks 找
@@ -428,6 +448,7 @@ export default function ThreeColumnLayout() {
         params.set('project', projectId)
         params.set('line', String(line))
         params.delete('list')
+        params.delete('tag')
         params.delete('task')
         params.delete('habit')
       }),
@@ -437,7 +458,14 @@ export default function ThreeColumnLayout() {
   const handleSelectSelection = useCallback(
     (next: Selection) =>
       replaceParams((params) => {
-        if (next.kind === 'list') {
+        params.delete('tag')
+        if (next.kind === 'tag') {
+          params.set('view', 'tag')
+          params.set('tag', String(next.tagId))
+          params.delete('list')
+          params.delete('project')
+          params.delete('line')
+        } else if (next.kind === 'list') {
           params.set('view', 'list')
           params.set('list', String(next.listId))
           params.delete('project')
@@ -639,12 +667,17 @@ export default function ThreeColumnLayout() {
   // flushSync:回傳時新清單已經 commit 到 DOM,呼叫端接著就能依畫面上的列移焦點。
   // 這時右欄若已換成空狀態,確認彈窗連同 <dialog> 一起卸載、背景 inert 已解除,focus() 才有效
   const refetch = useCallback(async (): Promise<ApiError | null> => {
-    const response = await fetch('/api/tasks/tasks')
-    if (!response.ok) {
-      return await readApiError(response)
+    const [response, tagsResponse] = await Promise.all([
+      fetch('/api/tasks/tasks'),
+      fetch('/api/tasks/tags'),
+    ])
+    if (!response.ok || !tagsResponse.ok) {
+      return await readApiError(response.ok ? tagsResponse : response)
     }
     const next = (await response.json()) as Task[]
+    const nextTags = (await tagsResponse.json()) as Tag[]
     flushSync(() => {
+      setTags(nextTags)
       setTasks(next)
       setTasksVersion((version) => version + 1)
     })
@@ -876,6 +909,18 @@ export default function ThreeColumnLayout() {
       params.delete('task')
     })
   }, [listsLoading, rawSelection, replaceParams, selection])
+
+  // 網址指到不存在的標籤(剛刪除、手打的 id)時,網址跟著回到預設視圖
+  useEffect(() => {
+    if (rawSelection.kind !== 'tag' || loading || error !== null || selection.kind !== 'view') {
+      return
+    }
+    replaceParams((params) => {
+      params.set('view', selection.view)
+      params.delete('tag')
+      params.delete('task')
+    })
+  }, [error, loading, rawSelection, replaceParams, selection])
 
   const refetchViewSettings = useCallback(async (): Promise<ApiError | null> => {
     const response = await fetch('/api/tasks/list-views')
@@ -1459,7 +1504,7 @@ export default function ThreeColumnLayout() {
   )
 
   const handleUpdateRule = useCallback(
-    (ruleId: number, patch: { excludeFromSummary?: boolean; listId?: number | null }) =>
+    (ruleId: number, patch: { excludeFromSummary?: boolean; listId?: number | null; tags?: string[] }) =>
       mutate(() =>
         fetch(`/api/tasks/recurrence-rules/${ruleId}`, {
           method: 'PATCH',
@@ -1623,6 +1668,21 @@ export default function ThreeColumnLayout() {
         },
       }),
     [mutateLists, replaceParams, selection],
+  )
+
+  // 標籤本身的寫入:走任務的佇列與重抓(refetch 含標籤)
+  const mutateTag = useCallback(
+    (path: string, method: 'POST' | 'PATCH' | 'DELETE', body?: { name: string }) =>
+      mutate(
+        () =>
+          fetch(`/api/tasks/tags${path}`, {
+            method,
+            headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+            body: body === undefined ? undefined : JSON.stringify(body),
+          }),
+        { errorMessage: (f) => (f.kind === 'general' ? tagMessage(f.code) : null) },
+      ),
+    [mutate],
   )
 
   const handleCreateFolder = useCallback(
@@ -2200,6 +2260,10 @@ export default function ThreeColumnLayout() {
                 onCreateFolder={handleCreateFolder}
                 onUpdateFolder={handleUpdateFolder}
                 onDeleteFolder={handleDeleteFolder}
+                tags={tags}
+                onCreateTag={(name) => mutateTag('', 'POST', { name })}
+                onUpdateTag={(id, name) => mutateTag(`/${id}`, 'PATCH', { name })}
+                onDeleteTag={(id) => mutateTag(`/${id}`, 'DELETE')}
                 projectTodosConfigured={projectTodosConfigured}
                 projectTodos={projectTodos}
               />
@@ -2305,6 +2369,8 @@ export default function ThreeColumnLayout() {
             title={taskListTitle}
             view={view}
             defaults={newTaskDefaultValues}
+            tags={tags}
+            currentTagId={selectedTag?.id ?? null}
             archived={isArchivedList}
             onUnarchive={
               selectedList !== undefined
@@ -2408,6 +2474,7 @@ export default function ThreeColumnLayout() {
               key={selectedTask?.id ?? 'empty'}
               task={selectedTask}
               trashedTasks={trashedTasks}
+              tags={tags}
               today={today}
               tasksVersion={tasksVersion}
               onRestore={handleRestore}
@@ -2419,6 +2486,7 @@ export default function ThreeColumnLayout() {
               key={selectedTask?.id ?? 'empty'}
               task={selectedTask}
               allTasks={tasks}
+              tags={tags}
               onSelect={handleSelect}
               onToggle={handleToggle}
               onCreate={handleCreate}

@@ -21,6 +21,7 @@ function make(id: number, overrides: Partial<Task> = {}): Task {
     occurrenceDate: null,
     listId: null,
     parentTaskId: null,
+    tagIds: [],
     ...overrides,
   }
 }

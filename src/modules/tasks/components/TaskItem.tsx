@@ -20,6 +20,8 @@ type Props = {
   parentTitle?: string
   // 母任務的子任務完成數;沒有子任務時不傳
   progress?: SubtaskProgress
+  // 要顯示的標籤名稱,已排好
+  tagNames?: string[]
   readOnly?: boolean
   onSelect: (id: number) => void
   onToggle: (task: Task) => Promise<ApiError | null>
@@ -37,6 +39,7 @@ export default function TaskItem({
   nested = false,
   parentTitle,
   progress,
+  tagNames = [],
   readOnly = false,
   onSelect,
   onToggle,
@@ -142,6 +145,9 @@ export default function TaskItem({
           {task.title}
         </button>
         {parentTitle !== undefined && <span className={styles.parentTitle}>{parentTitle}</span>}
+        {tagNames.length > 0 && (
+          <span className={styles.tags}>{tagNames.map((name) => `#${name}`).join(' ')}</span>
+        )}
       </div>
 
       {/* 圖示、逾期數、日期都在 .meta 裡,不縮;空間不足時只截標題 */}

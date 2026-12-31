@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { check, index, sqliteTable, integer, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
+import { check, index, primaryKey, sqliteTable, integer, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 import type { AnySQLiteColumn } from 'drizzle-orm/sqlite-core'
 
 // 清單資料夾:只有一層,不能巢狀(decisions §6i)。position 與最上層的清單共用排序空間
@@ -338,5 +338,46 @@ export const taskReminder = sqliteTable(
     index('task_reminder_task_idx').on(table.taskId),
     index('task_reminder_rule_idx').on(table.ruleId),
     index('task_reminder_habit_idx').on(table.habitId),
+  ],
+)
+
+// 標籤(decisions §6n)。名稱不分大小寫唯一,由 src/modules/tasks/server/tags.ts 檢查
+export const taskTag = sqliteTable('task_tag', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  name: text('name').notNull(),
+  createdAt: integer('created_at').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+})
+
+export const taskTagLink = sqliteTable(
+  'task_tag_link',
+  {
+    taskId: integer('task_id')
+      .notNull()
+      .references(() => task.id, { onDelete: 'cascade' }),
+    tagId: integer('tag_id')
+      .notNull()
+      .references(() => taskTag.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.taskId, table.tagId] }),
+    index('task_tag_link_tag_idx').on(table.tagId),
+  ],
+)
+
+// 規則的標籤:產生實例時複製到實例
+export const taskRecurrenceRuleTag = sqliteTable(
+  'task_recurrence_rule_tag',
+  {
+    ruleId: integer('rule_id')
+      .notNull()
+      .references(() => taskRecurrenceRule.id, { onDelete: 'cascade' }),
+    tagId: integer('tag_id')
+      .notNull()
+      .references(() => taskTag.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.ruleId, table.tagId] }),
+    index('task_recurrence_rule_tag_tag_idx').on(table.tagId),
   ],
 )

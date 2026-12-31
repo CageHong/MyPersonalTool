@@ -24,9 +24,9 @@ export type StoredViewSettings = ViewSettings & { listKey: string }
 
 // 有設定可存的清單:畫任務的智慧檢視、收集箱與自訂清單。習慣視圖不走任務的分組與排序
 export const LIST_KEYS = ['today', 'next7', 'open', 'done', 'inbox'] as const
-export type ListKey = (typeof LIST_KEYS)[number] | `list:${number}`
+export type ListKey = (typeof LIST_KEYS)[number] | `list:${number}` | `tag:${number}`
 
-const CUSTOM_LIST_KEY_PATTERN = /^list:[1-9]\d*$/
+const CUSTOM_LIST_KEY_PATTERN = /^(?:list|tag):[1-9]\d*$/
 
 export function isListKey(value: unknown): value is ListKey {
   return (

@@ -8,7 +8,7 @@ import styles from './NewTaskForm.module.css'
 
 type Props = {
   today: string
-  defaults: { dueDate: string | null; listId: number | null }
+  defaults: { dueDate: string | null; listId: number | null; tags?: string[] }
   // 新增列的錯誤走泛用路徑,顯示在中欄新增列正下方,不做欄位標示
   onCreate: (input: NewTask) => Promise<ApiError | null>
   // 批次貼上:每一行一筆,整批成功才建立
@@ -36,7 +36,7 @@ export default function NewTaskForm({ today, defaults, onCreate, onCreateMany }:
       return
     }
 
-    const submitted = { ...draft, listId: defaults.listId }
+    const submitted = { ...draft, listId: defaults.listId, tags: defaults.tags }
     pendingRef.current = true
     const failure = await onCreate(submitted)
     pendingRef.current = false
@@ -59,7 +59,7 @@ export default function NewTaskForm({ today, defaults, onCreate, onCreateMany }:
     onCreateMany: async (titles) => {
       const { dueDate, priority } = draft
       const failure = await onCreateMany(
-        titles.map((title) => ({ title, dueDate, priority, listId: defaults.listId })),
+        titles.map((title) => ({ title, dueDate, priority, listId: defaults.listId, tags: defaults.tags })),
       )
       if (failure === null) {
         setDraft((current) => ({

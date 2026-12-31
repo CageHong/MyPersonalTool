@@ -6,6 +6,7 @@ import PriorityMenu from './PriorityMenu'
 import RecurrenceSummary, { useRecurrenceRule } from './RecurrenceSummary'
 import ReadOnlyChecklist from './ReadOnlyChecklist'
 import ReminderEditor from './ReminderEditor'
+import TagEditor from './TagEditor'
 import TaskChecklist from './TaskChecklist'
 import TaskSubtasks from './TaskSubtasks'
 import TaskNotesField from './TaskNotesField'
@@ -15,6 +16,7 @@ import { fieldMessage, type ApiError, type FieldErrors } from '@/modules/tasks/l
 import type { ListsResponse } from '@/modules/tasks/lib/lists'
 import type { RecurrenceRequest } from '@/modules/tasks/lib/recurrenceDraft'
 import { subtasksOf } from '@/modules/tasks/lib/subtasks'
+import { tagsOf, type Tag } from '@/modules/tasks/lib/tags'
 import { priorityLevel, type NewTask, type Task, type TaskPatch } from '@/modules/tasks/lib/tasks'
 import styles from './TaskDetail.module.css'
 
@@ -23,6 +25,7 @@ type Props = {
   task: Task | undefined
   // 全部任務:找子任務與母任務
   allTasks: Task[]
+  tags: Tag[]
   today: string
   lists: ListsResponse
   readOnly?: boolean
@@ -44,7 +47,7 @@ type Props = {
   onChecklistError: (message: string | null) => void
   onUpdateRule?: (
     ruleId: number,
-    patch: { excludeFromSummary?: boolean; listId?: number | null },
+    patch: { excludeFromSummary?: boolean; listId?: number | null; tags?: string[] },
   ) => Promise<ApiError | null>
   onReminderChanged?: () => void
 }
@@ -52,6 +55,7 @@ type Props = {
 export default function TaskDetail({
   task,
   allTasks,
+  tags,
   today,
   lists,
   readOnly = false,
@@ -103,6 +107,8 @@ export default function TaskDetail({
   const subtasks = subtasksOf(allTasks, task.id)
   const parent =
     task.parentTaskId === null ? undefined : allTasks.find((item) => item.id === task.parentTaskId)
+  const taskTags = tagsOf(task, tags)
+  const tagText = taskTags.map((tag) => `#${tag.name}`).join(' ')
   const listName =
     task.listId === null
       ? '收集箱'
@@ -164,6 +170,13 @@ export default function TaskDetail({
           <p className={styles.readonlyValue}>{listName}</p>
         </div>
 
+        {taskTags.length > 0 && (
+          <div className={styles.field}>
+            <span className={styles.fieldLabel}>標籤</span>
+            <p className={styles.readonlyValue}>{tagText}</p>
+          </div>
+        )}
+
         <div className={styles.field}>
           <span className={styles.fieldLabel}>截止日</span>
           <p className={task.dueDate !== null ? styles.readonlyValue : styles.readonlyMuted}>
@@ -197,11 +210,24 @@ export default function TaskDetail({
   const isSubtask = task.parentTaskId !== null
   const canRepeat = !isSubtask && subtasks.length === 0
   const newSubtask = (title: string): NewTask => ({ title, dueDate: null, priority: 0, parentTaskId: taskId })
+  // 標籤跟著進行中的規則走(同清單);停止之後的實例當一般任務改。規則還在載入時先當成進行中
+  const tagRuleId =
+    task.recurrenceRuleId !== null && !(ruleState?.status === 'loaded' && ruleState.rule.endedAt !== null)
+      ? task.recurrenceRuleId
+      : null
   const errorId = (field: string) => `${errorIdPrefix}-${field}`
 
   // 每個欄位各自送一次 PATCH:欄位錯誤留在這一層,成功或泛用錯誤就清掉這個欄位的訊息
-  async function saveField(field: string, patch: TaskPatch): Promise<ApiError | null> {
-    const failure = await onUpdate(taskId, patch)
+  // ruleId 有值時改的是重複規則(目前只有標籤)
+  async function saveField(
+    field: string,
+    patch: TaskPatch,
+    ruleId: number | null = null,
+  ): Promise<ApiError | null> {
+    const failure =
+      ruleId !== null && onUpdateRule
+        ? await onUpdateRule(ruleId, { tags: patch.tags })
+        : await onUpdate(taskId, patch)
     setFieldErrors((current) => {
       const next = { ...current }
       delete next[field]
@@ -419,6 +445,28 @@ export default function TaskDetail({
           {fieldError('listId')}
         </div>
       )}
+
+      <div className={`${styles.field} ${styles.menuField}`}>
+        <span className={styles.fieldLabel} id={`${errorIdPrefix}-tags-label`}>
+          標籤
+        </span>
+        {tagRuleId !== null && task.completedAt !== null ? (
+          <p className={taskTags.length > 0 ? styles.readonlyValue : styles.readonlyMuted}>
+            {tagText || '無'}
+          </p>
+        ) : (
+          <TagEditor
+            value={taskTags}
+            allTags={tags}
+            labelId={`${errorIdPrefix}-tags-label`}
+            onSave={(names) => saveField('tags', { tags: names }, tagRuleId)}
+          />
+        )}
+        {tagRuleId !== null && task.completedAt === null && (
+          <p className={styles.readonlyMuted}>會套用到這個重複任務的所有未完成實例</p>
+        )}
+        {fieldError('tags')}
+      </div>
 
       {/* 點選即存(同優先級)。置頂是全域的:在任何清單都固定在最上方的「置頂」區塊。
           任務還在視圖裡、只是換區塊,右欄不重新掛載,焦點留在這顆按鈕上 */}

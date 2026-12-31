@@ -165,7 +165,7 @@ describe('updateTask changed values', () => {
       assert.equal(totalChanges(), before + 1)
       assert.deepEqual({ ...result, ...patch }, result)
       const [row] = db.select().from(task).where(eq(task.id, id)).all()
-      assert.deepEqual(row, result)
+      assert.deepEqual({ ...row, tagIds: [] }, result)
     })
   }
 

@@ -113,14 +113,14 @@
 
 | 欄位 | 型別 | 可空 | 說明 |
 |---|---|---|---|
-| `listKey` | text PK | 否 | 清單的識別字:`today` / `next7` / `open` / `done` / `inbox` / `list:<正整數>` |
+| `listKey` | text PK | 否 | 清單的識別字:`today` / `next7` / `open` / `done` / `inbox` / `list:<正整數>` / `tag:<正整數>` |
 | `groupBy` | text | 否 | `none` / `date` / `priority`,CHECK |
 | `sortBy` | text | 否 | `created` / `dueDate` / `priority` / `title`,CHECK |
 | `sortDirection` | text | 否 | `asc` / `desc`,CHECK |
 | `updatedAt` | integer (Unix 秒) | 否 | |
 
 - 沒有對應的列 = 用預設值。預設值在 `src/modules/tasks/lib/listView.ts` 的 `defaultSettings`,**不落地**:今天與未來 7 天預設依日期分組,其餘不分組;排序一律預設建立時間升冪。
-- `saveViewSettings(listKey, settings)` 是整份替換(upsert),三個欄位都要給;`listKey` 不是上面四個之一 → `listKey: invalid_value`。
+- `saveViewSettings(listKey, settings)` 是整份替換(upsert),三個欄位都要給;`listKey` 不是上面列的形式 → `listKey: invalid_value`。
 - 值域(`GROUP_BY_VALUES` 等)定義在 `src/modules/tasks/lib/listView.ts`,伺服器與前端共用同一份。
 
 ### 分組、排序、置頂的計算(`arrangeTasks`)
@@ -132,6 +132,14 @@
 - 依日期分組的桶:逾期 / 今天 / 明天 / 本週 / 更晚 / 無日期,相對今天計算(本週的最後一天依 `WEEK_START`);「明天」優先於「本週」。依優先級:高 / 中 / 低 / 無優先級。桶的順序固定,不跟排序方向走;空的桶不出現。
 - 置頂區塊只收未完成的置頂任務,它們從原本的分組抽離;各分組的筆數因此不含置頂的。區塊內沿用同一個排序。
 - 不分組且有置頂區塊時,剩下的那一區標題是「其他」;不分組也沒有置頂時只有一區、沒有標題。
+
+## 標籤
+
+規則見 decisions §6n,業務邏輯在 `server/tags.ts`。
+
+- `task_tag`:`id`、`name`(1–30 字,去掉開頭的 `#`、連續空白併成一個;不分大小寫不可重複,由程式檢查)、`createdAt`、`updatedAt`(Unix 秒)。
+- `task_tag_link`:`taskId`、`tagId`,合起來是 PK,兩個外鍵都 `ON DELETE CASCADE`。
+- `task_recurrence_rule_tag`:`ruleId`、`tagId`,同上;規則的標籤範本。產生實例時複製;`updateRule` 收到 `tags` 時套到所有未完成、不在垃圾桶的實例。
 
 ## `task_checklist_item`
 

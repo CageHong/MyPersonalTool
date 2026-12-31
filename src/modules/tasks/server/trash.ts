@@ -3,19 +3,21 @@ import { db } from '../db'
 import { task } from '../db/schema'
 import { NotFoundError } from './errors'
 import { descendantsOf, reopenAncestors, type Tx } from './subtasks'
+import { withTags } from './tags'
 import type { Task } from './tasks'
 
 // 垃圾桶清單:只列已軟刪除的任務,最近刪除的在前,同秒以 id 降冪打破平手(decisions §6h)
 export function listTrash(): Task[] {
-  return db
+  const rows = db
     .select()
     .from(task)
     .where(isNotNull(task.deletedAt))
     .orderBy(desc(task.deletedAt), desc(task.id))
     .all()
+  return withTags(db, rows)
 }
 
-function selectTrashed(tx: Tx, id: number): Task {
+function selectTrashed(tx: Tx, id: number): typeof task.$inferSelect {
   const [found] = tx
     .select()
     .from(task)
@@ -70,7 +72,7 @@ export function restoreTask(id: number): Task {
     if (restored.completedAt === null) {
       reopenAncestors(tx, restored.parentTaskId)
     }
-    return restored
+    return withTags(tx, [restored])[0]
   })
 }
 

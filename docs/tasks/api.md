@@ -38,8 +38,12 @@
 | POST | `/api/tasks/list-folders` | 建立清單資料夾 `{ name }`;成功 201 |
 | PATCH | `/api/tasks/list-folders/:id` | 重新命名資料夾 `{ name }` |
 | DELETE | `/api/tasks/list-folders/:id` | 刪除資料夾(內含清單移到最上層最後);成功 204 |
+| GET | `/api/tasks/tags` | 列出全部標籤(依 id 升冪),每筆 `{ id, name, createdAt, updatedAt }` |
+| POST | `/api/tasks/tags` | 建立標籤 `{ name }`;同名(不分大小寫)回 `name: taken`;成功 201 |
+| PATCH | `/api/tasks/tags/:id` | 重新命名 `{ name }`;同名回 `name: taken` |
+| DELETE | `/api/tasks/tags/:id` | 刪除標籤,從任務與規則上拿掉,並清除它的呈現設定;成功 204 |
 | GET | `/api/tasks/list-views` | 列出存過的清單呈現設定 `[{ listKey, groupBy, sortBy, sortDirection, updatedAt }]`;沒存過的清單不在裡面,由前端套預設值 |
-| PUT | `/api/tasks/list-views/:listKey` | 整份替換某個清單的設定 `{ groupBy, sortBy, sortDirection }`(upsert,冪等);`listKey` 可以是 `today` / `next7` / `open` / `done` / `inbox` / `list:<正整數>` |
+| PUT | `/api/tasks/list-views/:listKey` | 整份替換某個清單的設定 `{ groupBy, sortBy, sortDirection }`(upsert,冪等);`listKey` 可以是 `today` / `next7` / `open` / `done` / `inbox` / `list:<正整數>` / `tag:<正整數>` |
 | GET | `/api/tasks/habits` | 列出全部(依 `sortOrder`),每筆加 `paused`、`scheduledToday`、`periodStart`、`progress { count, target, achieved }`、`streak`、`periodCounts`(本週期內有紀錄的日期與量加總,新的在前)、`totalLogs`(全期量加總)、`week`(本週一到日,同 history 的 `days`) |
 | POST | `/api/tasks/habits` | 建立 `{ name, periodType, target?, unit?, step?, weekdays?, excludeFromSummary? }`;成功 201 |
 | PATCH | `/api/tasks/habits/:habitId` | 部分更新 `{ name?, periodType?, target?, unit?, step?, weekdays?, excludeFromSummary? }` |
@@ -61,6 +65,8 @@
 | GET | `/api/tasks/project-todos/dated` | 列出所有專案中未完成且有截止日的任務與子任務 `{ configured, items }`（依 `dueDate` 升冪、專案順序與行號排序）；前端再用 `filterProjectTodosByScope` 依今天/未來 7 天篩選 |
 | GET | `/api/tasks/project-todos/:id` | 取得單一專案待辦詳情 `{ project, groups, issues }`；`missing: true` 時回空 `groups` 與 `issues` |
 | DELETE | `/api/tasks/project-todos/:id` | 從設定檔 `files` 移除手動列出的專案來源，成功 204；自動探測來源不可移除，回 400（`id: 'cannot_remove_auto'`） |
+
+任務都帶 `tagIds: number[]`(含垃圾桶)。寫入用 `tags: string[]`(名稱,整份取代,沒有的會建立;名稱不合法回 `tags: invalid_value`),POST、batch、PATCH 任務與 PATCH 規則都收。規則進行中的實例不可單獨改(`tags: not_allowed`)。
 
 用 PATCH 不用 PUT:勾完成只改 `completedAt` 一個欄位,不是整個資源替換。
 

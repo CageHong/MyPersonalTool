@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import { localDate } from '@/platform/date'
 import { db } from '../db'
-import { task } from '../db/schema'
+import { task, taskRecurrenceRule } from '../db/schema'
 import { BULK_MAX_LINES } from '../lib/bulk'
 import { NotFoundError, ValidationError } from './errors'
 import { assertActiveList, fillInstances } from './recurrence'
@@ -15,12 +15,15 @@ import {
   reopenSubtasks,
   type Tx,
 } from './subtasks'
+import { areTagNames, resolveTagNames, sameIds, setTaskTags, taskTagIds, withTags } from './tags'
 import { DUE_TIME_PATTERN, isCalendarDate, PRIORITY_VALUES } from './validation'
 
 // 錯誤類別搬到 errors.ts;保留從這裡 import 的既有路徑
 export { NotFoundError, ValidationError } from './errors'
 
-export type Task = typeof task.$inferSelect
+type TaskRow = typeof task.$inferSelect
+// 標籤的 id 由小到大
+export type Task = TaskRow & { tagIds: number[] }
 
 // id / createdAt / completedAt 不開放傳入
 export type CreateTaskInput = {
@@ -35,6 +38,8 @@ export type CreateTaskInput = {
   pinned?: boolean
   excludeFromSummary?: boolean
   listId?: number | null
+  // 標籤的名稱;沒有的會建立
+  tags?: string[]
 }
 
 // key 不存在 = 不改;值為 null = 設成 null。
@@ -51,6 +56,8 @@ export type UpdateTaskPatch = {
   pinned?: boolean
   excludeFromSummary?: boolean
   listId?: number | null
+  // 整份取代
+  tags?: string[]
   done?: boolean
 }
 
@@ -106,6 +113,10 @@ function collectErrors(
     fields.excludeFromSummary = 'invalid_value'
   }
 
+  if (input.tags !== undefined && !areTagNames(input.tags)) {
+    fields.tags = 'invalid_value'
+  }
+
   // 重複實例的歸屬只由 src/modules/tasks/server/recurrence.ts 設定;明確拒絕,不默默忽略
   for (const key of ['recurrenceRuleId', 'occurrenceDate'] as const) {
     if (Object.hasOwn(input, key)) {
@@ -140,12 +151,13 @@ const SORT_ORDERS: Record<TaskSort, SQL[]> = {
 export function listTasks(options: ListTasksOptions = {}): Task[] {
   // 讀取時補齊:實例在被看到之前產生(decisions §6)
   fillInstances(options.today ?? localDate(new Date()))
-  return db
+  const rows = db
     .select()
     .from(task)
     .where(isNull(task.deletedAt))
     .orderBy(...SORT_ORDERS[options.sort ?? 'default'])
     .all()
+  return withTags(db, rows)
 }
 
 // 新任務的母任務與清單。子任務的清單由母任務決定,呼叫端不能另外指定(decisions §6g)
@@ -192,7 +204,9 @@ export function createTask(input: CreateTaskInput): Task {
       .returning()
       .all()
 
-    return created
+    const tagIds = resolveTagNames(tx, input.tags ?? [])
+    setTaskTags(tx, created.id, tagIds)
+    return { ...created, tagIds }
   })
 }
 
@@ -266,7 +280,9 @@ export function createTasks(inputs: CreateTaskInput[]): Task[] {
         })
         .returning()
         .all()
-      return created
+      const tagIds = resolveTagNames(tx, input.tags ?? [])
+      setTaskTags(tx, created.id, tagIds)
+      return { ...created, tagIds }
     })
   })
 }
@@ -312,6 +328,18 @@ export function updateTask(id: number, patch: UpdateTaskPatch): Task {
     if (existing.recurrenceRuleId !== null && patch.listId !== undefined) {
       throw new ValidationError({ listId: 'not_allowed' })
     }
+    // 進行中規則的實例跟著規則的標籤(同 listId);停止之後就是一般任務,可以自己改
+    if (patch.tags !== undefined && existing.recurrenceRuleId !== null) {
+      const [rule] = tx
+        .select({ endedAt: taskRecurrenceRule.endedAt })
+        .from(taskRecurrenceRule)
+        .where(eq(taskRecurrenceRule.id, existing.recurrenceRuleId))
+        .limit(1)
+        .all()
+      if (rule && rule.endedAt === null) {
+        throw new ValidationError({ tags: 'not_allowed' })
+      }
+    }
     if (patch.listId !== undefined && patch.listId !== null) {
       assertActiveList(tx, patch.listId)
     }
@@ -335,7 +363,7 @@ export function updateTask(id: number, patch: UpdateTaskPatch): Task {
     // 只收集真的會改變的欄位:重複勾完成保留原本的完成時間,整個 patch 沒變就不寫入
     const updates: Record<string, unknown> = {}
     for (const [key, value] of Object.entries(normalized)) {
-      if (value !== existing[key as keyof Task]) {
+      if (value !== existing[key as keyof TaskRow]) {
         updates[key] = value
       }
     }
@@ -350,8 +378,15 @@ export function updateTask(id: number, patch: UpdateTaskPatch): Task {
       updates.completedByParent = false
     }
 
-    if (Object.keys(updates).length === 0) {
-      return existing
+    const currentTagIds = taskTagIds(tx, id)
+    const tagIds = patch.tags === undefined ? currentTagIds : resolveTagNames(tx, patch.tags)
+    const tagsChanged = !sameIds(tagIds, currentTagIds)
+
+    if (Object.keys(updates).length === 0 && !tagsChanged) {
+      return { ...existing, tagIds }
+    }
+    if (tagsChanged) {
+      setTaskTags(tx, id, tagIds)
     }
 
     updates.editedAt = Math.floor(Date.now() / 1000)
@@ -371,7 +406,7 @@ export function updateTask(id: number, patch: UpdateTaskPatch): Task {
     if (updated.completedAt === null && (updates.completedAt === null || parentChanged)) {
       reopenAncestors(tx, parentTaskId)
     }
-    return updated
+    return { ...updated, tagIds }
   })
 }
 
