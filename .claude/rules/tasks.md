@@ -58,6 +58,6 @@ paths:
 
 ## 之後才做(現在不要提出實作)
 
-標籤、目標(goal)、子任務 UI、清單動態、習慣點格子補登(§6m)、排程視圖(C1–C3)、批量選取與刪除。
+標籤、目標(goal)、子任務 UI、清單動態、排程視圖(C1–C3)、批量選取與刪除。
 
 細節與開發順序見 `docs/tasks/backlog.md`,決策見 `docs/tasks/decisions.md` §6c、§6e。

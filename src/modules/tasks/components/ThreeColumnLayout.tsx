@@ -91,7 +91,7 @@ import {
   type SidebarItemRef,
 } from '@/modules/tasks/lib/sidebarDrop'
 import { applyCounts } from '@/modules/tasks/lib/habitHistory'
-import { countOf, stepCounts, type HabitItem, type HabitPatch, type PeriodCount } from '@/modules/tasks/lib/habitView'
+import { countOf, stepCounts, stepDayCounts, type HabitItem, type HabitPatch, type PeriodCount } from '@/modules/tasks/lib/habitView'
 import {
   arrangeTasks,
   settingsFor,
@@ -1273,13 +1273,16 @@ export default function ThreeColumnLayout() {
   // 習慣的一般寫入(新增以外):排進同一條佇列,成功後整份重抓習慣,不做樂觀更新。
   // 回傳 null 代表成功;欄位錯誤原樣回傳給右欄,不進中欄的錯誤區
   const mutateHabit = useCallback(
-    (request: () => Promise<Response>): Promise<ApiError | null> =>
+    (
+      request: () => Promise<Response>,
+      message: (failure: ApiError) => string | null = toHabitMessage,
+    ): Promise<ApiError | null> =>
       enqueue(async () => {
         try {
           const response = await request()
           if (!response.ok) {
             const failure = await readApiError(response)
-            setError(toHabitMessage(failure))
+            setError(message(failure))
             return failure
           }
           const refetchFailure = await refetchHabits()
@@ -1303,14 +1306,16 @@ export default function ThreeColumnLayout() {
   // 同一個結果同時拿來顯示與送出,不拿伺服器回來的舊值另外算,連按時兩者才不會分岔。
   // PUT 送絕對值:最後一筆決定結果,中途的請求順序不影響最終狀態(decisions §6b)
   const stepHabit = useCallback(
-    (habit: HabitItem, delta: 1 | -1) => {
-      if (!habit.scheduledToday) {
+    // date:格子圖指定本週期內的某一天;不給 = 圈圈,由 stepCounts 決定動哪一天
+    (habit: HabitItem, delta: 1 | -1, date?: string) => {
+      if (date === undefined && !habit.scheduledToday) {
         return
       }
       const id = habit.id
       const currentHabit = habitsRef.current.find((item) => item.id === id)
       const base = countOverridesRef.current.get(id) ?? currentHabit?.periodCounts ?? []
-      const step = stepCounts(base, today, delta, currentHabit?.step ?? habit.step)
+      const size = currentHabit?.step ?? habit.step
+      const step = date === undefined ? stepCounts(base, today, delta, size) : stepDayCounts(base, date, delta, size)
       // 本週期沒有紀錄可退
       if (step.writes.length === 0) {
         return
@@ -1366,6 +1371,22 @@ export default function ThreeColumnLayout() {
       })
     },
     [clearCountOverride, enqueue, refetchHabits, today],
+  )
+
+  // 補登本週期以前的日子:不影響本週期的計數,不經過覆寫值;連按的暫存值在 HabitHistory。
+  // 錯誤訊息同計數(次數已還原)
+  const handleSetPastCount = useCallback(
+    (id: number, date: string, count: number) =>
+      mutateHabit(
+        () =>
+          fetch(`/api/tasks/habits/${id}/logs?date=${date}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ count }),
+          }),
+        habitCountMessage,
+      ),
+    [mutateHabit],
   )
 
   // 新增習慣:預設每天 1 次,頻率與目標到右欄再改。成功後選取它、打開右欄;
@@ -2373,6 +2394,8 @@ export default function ThreeColumnLayout() {
               habit={selectedHabit}
               revision={habits}
               today={today}
+              onStepDay={stepHabit}
+              onSetPastCount={handleSetPastCount}
               onUpdate={handleUpdateHabit}
               onTogglePause={handleTogglePause}
               onDelete={handleDeleteHabit}

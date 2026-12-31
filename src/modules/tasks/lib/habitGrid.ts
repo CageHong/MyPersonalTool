@@ -1,6 +1,7 @@
 // 格子圖的畫面模型:範圍、週欄、月份標頭、每一格的說明文字。純函式,不碰 DOM 與網路
 import { addDays, parseIso, WEEK_START, WEEKDAY_LABELS, weekday } from './date'
-import type { HabitHistory, HistoryDay, HistoryPeriod, PeriodStatus } from './habitHistory'
+import { applyCounts, type HabitHistory, type HistoryDay, type HistoryPeriod, type PeriodStatus } from './habitHistory'
+import type { PeriodCount } from './habitView'
 
 export const GRID_WEEKS = 18
 
@@ -88,6 +89,46 @@ export function dayText(day: HistoryDay, unit: string | null): string {
     case 'logged':
     case 'empty':
       return `${prefix}:${amount}`
+  }
+}
+
+// 補登列的文字:旁邊有 −/+,要放得進一行,所以不寫年份與結論(格子的說明有)
+export function editText(day: HistoryDay, unit: string | null): string {
+  const { month, day: date } = parseIso(day.date)
+  return `${month}/${date} 週${WEEKDAY_LABELS[weekday(day.date)]} ${amountText(day.count, day.target, unit)}`
+}
+
+// 畫面上的每一天:伺服器的歷史,加上還沒存完的補登(edits)與本週期的計數(可能是樂觀值)
+export function displayDays(
+  days: HistoryDay[],
+  edits: ReadonlyMap<string, number>,
+  current: { periodCounts: PeriodCount[]; periodStart: string },
+  today: string,
+): HistoryDay[] {
+  const inPeriod = new Map(current.periodCounts.map(({ date, count }) => [date, count]))
+  const counts = days.map(({ date, count }) => ({
+    date,
+    count: date >= current.periodStart && date <= today ? (inPeriod.get(date) ?? 0) : (edits.get(date) ?? count),
+  }))
+  return applyCounts(days, counts, days[0]?.date ?? today, today)
+}
+
+// 不能補登的原因;null = 可以。停止中的習慣伺服器一律不收紀錄
+export function backfillBlock(day: HistoryDay, habitPaused: boolean): string | null {
+  if (habitPaused) {
+    return '習慣停止中,不能補登'
+  }
+  switch (day.status) {
+    case 'future':
+      return '還沒到,不能記錄'
+    case 'before':
+      return '建立之前,不能補登'
+    case 'paused':
+      return '那天停止中,不能補登'
+    case 'unscheduled':
+      return '那天沒有排定,不能補登'
+    default:
+      return null
   }
 }
 

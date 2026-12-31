@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { diffDays, weekday } from './date'
-import { dayText, GRID_WEEKS, gridColumns, gridRange, rateLabel } from './habitGrid'
+import { backfillBlock, dayText, displayDays, editText, GRID_WEEKS, gridColumns, gridRange, rateLabel } from './habitGrid'
 import { historyOf } from './habitHistory'
 
 const TODAY = '2026-09-16'
@@ -36,7 +36,35 @@ describe('habit grid', () => {
     const day = { date: TODAY, count: 250, target: 2000, status: 'open' as const, level: 1 }
     assert.equal(dayText(day, 'ml'), '2026/9/16 週三:250/2000 ml,進行中')
     assert.equal(dayText({ ...day, count: 0, target: null, status: 'unscheduled' }, null), '2026/9/16 週三:沒有排定')
+    assert.equal(editText(day, 'ml'), '9/16 週三 250/2000 ml')
     assert.equal(rateLabel(18, 25), '達成率 72%(18/25)')
     assert.equal(rateLabel(0, 0), '達成率:還沒有結果')
+  })
+})
+
+describe('backfill', () => {
+  const history = historyOf({
+    logs: [{ date: '2026-09-14', amount: 1 }],
+    settingsHistory: [{ id: 1, effectiveFrom: '2026-09-14', periodType: 'daily', target: 2, weekdays: null }],
+    pauses: [],
+    from: '2026-09-13',
+    to: '2026-09-17',
+    today: TODAY,
+  })
+  test('unsaved edits and the current period show on top of the history', () => {
+    const current = { periodStart: TODAY, periodCounts: [{ date: TODAY, count: 2 }] }
+    const days = displayDays(history.days, new Map([['2026-09-14', 2]]), current, TODAY)
+    assert.deepEqual(days.map((d) => [d.count, d.status]), [
+      [0, 'before'],
+      [2, 'achieved'],
+      [0, 'missed'],
+      [2, 'achieved'],
+      [0, 'future'],
+    ])
+    assert.deepEqual(displayDays(history.days, new Map(), { periodStart: TODAY, periodCounts: [] }, TODAY), history.days)
+  })
+  test('blocked days say why', () => {
+    assert.deepEqual(history.days.map((d) => backfillBlock(d, false) === null), [false, true, true, true, false])
+    assert.notEqual(backfillBlock(history.days[1], true), null)
   })
 })

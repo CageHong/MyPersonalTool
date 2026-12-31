@@ -92,6 +92,22 @@ export function stepCounts(periodCounts: PeriodCount[], today: string, delta: nu
   }
 }
 
+// 指定某一天加減一步(格子圖補登本週期內的日子)。規則同 stepCounts,只是不挑日子:
+// 不足一個 step 就歸零,已經是 0 時沒有東西可退
+export function stepDayCounts(periodCounts: PeriodCount[], date: string, delta: 1 | -1, step = 1): CountStep {
+  const current = periodCounts.find((entry) => entry.date === date)?.count ?? 0
+  const count = Math.max(0, current + delta * step)
+  if (count === current) {
+    return { periodCounts, writes: [] }
+  }
+  const rest = periodCounts.filter((entry) => entry.date !== date)
+  return {
+    // 新的在前;-1 靠第一筆找最近有紀錄的那天
+    periodCounts: count === 0 ? rest : [...rest, { date, count }].sort((a, b) => (a.date < b.date ? 1 : -1)),
+    writes: [{ date, count }],
+  }
+}
+
 // 圈圈只畫到這麼多顆;目標更大改成數字加 −/+
 export const MAX_CIRCLES = 6
 // 超額圈圈最多這麼多顆;再多改成 +N

@@ -85,6 +85,7 @@
   height: var(--habit-cell-size);
   border: 1px solid var(--color-habit-cell-border);
   border-radius: var(--habit-cell-radius);
+  cursor: pointer;
 }
 
 .blank {
@@ -127,6 +128,28 @@
 
 .today {
   border-color: var(--color-habit-cell-today);
+}
+
+/* 正在補登的那一天。用外框不用底色:底色是紀錄的深淺;留一點縫,深色格子才看得出框 */
+.selected {
+  outline: 1px solid var(--color-habit-cell-today);
+  outline-offset: 1px;
+}
+
+.editor {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--habit-check-size);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+}
+
+.steps {
+  display: flex;
+  flex-shrink: 0;
+  gap: var(--space-1);
 }
 
 .detail,

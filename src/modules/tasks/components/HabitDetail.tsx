@@ -15,6 +15,9 @@ type Props = {
   // 習慣每次重抓都是新的參照;格子圖靠它知道紀錄或設定變了
   revision: unknown
   today: string
+  // 格子圖補登:本週期內的日子走計數那一套,更早的直接寫絕對值
+  onStepDay: (habit: HabitItem, delta: 1 | -1, date: string) => void
+  onSetPastCount: (id: number, date: string, count: number) => Promise<ApiError | null>
   onUpdate: (id: number, patch: HabitPatch) => Promise<ApiError | null>
   onTogglePause: (habit: HabitItem) => Promise<ApiError | null>
   onDelete: (id: number) => Promise<ApiError | null>
@@ -58,6 +61,8 @@ function HabitEditor({
   habit,
   revision,
   today,
+  onStepDay,
+  onSetPastCount,
   onUpdate,
   onTogglePause,
   onDelete,
@@ -332,7 +337,13 @@ function HabitEditor({
         {fieldError('target')}
       </div>
 
-      <HabitHistory habit={habit} revision={revision} today={today} />
+      <HabitHistory
+        habit={habit}
+        revision={revision}
+        today={today}
+        onStepDay={onStepDay}
+        onSetPastCount={onSetPastCount}
+      />
 
       <div className={styles.stats}>
         <span>

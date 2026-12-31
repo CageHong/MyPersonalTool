@@ -1,25 +1,30 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { WEEKDAY_LABELS, weekday } from '@/modules/tasks/lib/date'
 import { generalMessage, habitMessage, NETWORK_ERROR, readApiError, type ApiError } from '@/modules/tasks/lib/errors'
-import { dayText, GRID_WEEKS, gridColumns, gridRange, rateLabel } from '@/modules/tasks/lib/habitGrid'
+import { backfillBlock, dayText, displayDays, editText, GRID_WEEKS, gridColumns, gridRange, rateLabel } from '@/modules/tasks/lib/habitGrid'
 import type { HabitHistory as History, HistoryDay } from '@/modules/tasks/lib/habitHistory'
 import { streakLabel, type HabitItem } from '@/modules/tasks/lib/habitView'
 import styles from './HabitHistory.module.css'
 
-// 右欄的格子圖(docs/tasks/ui/habits.md「格子圖」)。唯讀:一格一天、一欄一週
+// 右欄的格子圖(docs/tasks/ui/habits.md「格子圖」)。一格一天、一欄一週;點一格可以補登那天
 type Props = {
   habit: HabitItem
   // 換了參照就重抓
   revision: unknown
   today: string
+  onStepDay: (habit: HabitItem, delta: 1 | -1, date: string) => void
+  onSetPastCount: (id: number, date: string, count: number) => Promise<ApiError | null>
 }
 
 function errorText(failure: ApiError): string {
   return failure.kind === 'general' ? habitMessage(failure.code) : generalMessage('VALIDATION_FAILED')
 }
 
-function cellClass(day: HistoryDay, today: string): string {
+function cellClass(day: HistoryDay, today: string, selected: boolean): string {
   const classes = [styles.cell]
+  if (selected) {
+    classes.push(styles.selected)
+  }
   if (day.status === 'future' || day.status === 'before') {
     classes.push(styles.blank)
   } else if (day.status === 'paused') {
@@ -37,7 +42,7 @@ function cellClass(day: HistoryDay, today: string): string {
   return classes.join(' ')
 }
 
-export default function HabitHistory({ habit, revision, today }: Props) {
+export default function HabitHistory({ habit, revision, today, onStepDay, onSetPastCount }: Props) {
   const [page, setPage] = useState(0)
   // 重抓與翻頁期間留著舊的畫面,不閃
   const [history, setHistory] = useState<History | null>(null)
@@ -46,6 +51,14 @@ export default function HabitHistory({ habit, revision, today }: Props) {
   const [cursor, setCursor] = useState<string | null>(null)
   // 滑鼠或鍵盤正在看的說明
   const [detail, setDetail] = useState<string | null>(null)
+  // 正在補登哪一天
+  const [selected, setSelected] = useState<string | null>(null)
+  // 本週期以前的補登:連按時以上一次按完的值為準,不用伺服器還沒回來的舊值。
+  // 全部存完、歷史也重抓回來之後才清掉
+  const editsRef = useRef<ReadonlyMap<string, number>>(new Map())
+  const [edits, setEdits] = useState<ReadonlyMap<string, number>>(() => new Map())
+  const pendingEditsRef = useRef(0)
+  const [settled, setSettled] = useState(0)
   const gridRef = useRef<HTMLDivElement>(null)
 
   const habitId = habit.id
@@ -53,6 +66,7 @@ export default function HabitHistory({ habit, revision, today }: Props) {
 
   useEffect(() => {
     let ignore = false
+    const idle = pendingEditsRef.current === 0
     async function load() {
       try {
         const response = await fetch(`/api/tasks/habits/${habitId}/history?from=${from}&to=${to}`)
@@ -61,6 +75,11 @@ export default function HabitHistory({ habit, revision, today }: Props) {
         if (ignore) return
         if (loaded !== null) {
           setHistory(loaded)
+          // 開始抓的時候沒有寫入在路上,現在也沒有:伺服器的值已經包含所有補登
+          if (idle && pendingEditsRef.current === 0) {
+            editsRef.current = new Map()
+            setEdits(editsRef.current)
+          }
         }
         setError(failure === null ? null : errorText(failure))
       } catch {
@@ -73,7 +92,7 @@ export default function HabitHistory({ habit, revision, today }: Props) {
     return () => {
       ignore = true
     }
-  }, [habitId, from, to, revision])
+  }, [habitId, from, to, revision, settled])
 
   if (history === null) {
     return error === null ? null : (
@@ -83,8 +102,11 @@ export default function HabitHistory({ habit, revision, today }: Props) {
     )
   }
 
-  const columns = gridColumns(history, habit.unit)
-  const dates = history.days.map((day) => day.date)
+  const days = displayDays(history.days, edits, habit, today)
+  const columns = gridColumns({ ...history, days }, habit.unit)
+  const selectedDay = days.find((day) => day.date === selected)
+  const block = selectedDay === undefined ? null : backfillBlock(selectedDay, habit.paused)
+  const dates = days.map((day) => day.date)
   const current =
     cursor !== null && dates.includes(cursor) ? cursor : dates.includes(today) ? today : dates[dates.length - 1]
   const hasEarlier = from > history.startedOn
@@ -95,15 +117,52 @@ export default function HabitHistory({ habit, revision, today }: Props) {
     setPage(page + delta)
     setCursor(null)
     setDetail(null)
+    setSelected(null)
+  }
+
+  function step(day: HistoryDay, delta: 1 | -1) {
+    if (day.date >= habit.periodStart) {
+      onStepDay(habit, delta, day.date)
+      return
+    }
+    const current = editsRef.current.get(day.date) ?? day.count
+    const count = Math.max(0, current + delta * habit.step)
+    if (count === current) {
+      return
+    }
+    editsRef.current = new Map(editsRef.current).set(day.date, count)
+    setEdits(editsRef.current)
+    pendingEditsRef.current += 1
+    void onSetPastCount(habitId, day.date, count).then((failure) => {
+      pendingEditsRef.current -= 1
+      if (failure !== null) {
+        const next = new Map(editsRef.current)
+        next.delete(day.date)
+        editsRef.current = next
+        setEdits(next)
+      }
+      if (pendingEditsRef.current === 0) {
+        setSettled((value) => value + 1)
+      }
+    })
+  }
+
+  function toggle(date: string) {
+    setSelected(selected === date ? null : date)
   }
 
   function handleKeyDown(event: KeyboardEvent) {
-    const step = { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 }[event.key]
-    if (step === undefined) {
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault()
+      toggle(current)
+      return
+    }
+    const offset = { ArrowLeft: -7, ArrowRight: 7, ArrowUp: -1, ArrowDown: 1 }[event.key]
+    if (offset === undefined) {
       return
     }
     event.preventDefault()
-    const next = dates[dates.indexOf(current) + step]
+    const next = dates[dates.indexOf(current) + offset]
     if (next === undefined) {
       return
     }
@@ -175,7 +234,6 @@ export default function HabitHistory({ habit, revision, today }: Props) {
           className={styles.grid}
           role="grid"
           aria-label={`${habit.name} 的每日紀錄`}
-          aria-readonly="true"
           onKeyDown={handleKeyDown}
           onBlur={() => setDetail(null)}
         >
@@ -194,8 +252,10 @@ export default function HabitHistory({ habit, revision, today }: Props) {
                     role="gridcell"
                     tabIndex={day.date === current ? 0 : -1}
                     data-date={day.date}
-                    className={cellClass(day, today)}
+                    className={cellClass(day, today, day.date === selected)}
                     aria-label={text}
+                    aria-selected={day.date === selected}
+                    onClick={() => toggle(day.date)}
                     onFocus={() => {
                       setCursor(day.date)
                       setDetail(text)
@@ -213,6 +273,33 @@ export default function HabitHistory({ habit, revision, today }: Props) {
       <p className={styles.detail} aria-hidden="true">
         {detail ?? (dailyTarget ? '顏色越深做得越多,最深是達標' : '顏色越深做得越多')}
       </p>
+
+      {/* 補登列也固定佔一行:選了日子才有內容,沒選時是提示 */}
+      <div className={styles.editor}>
+        {selectedDay === undefined ? (
+          <span>點一天可以補登</span>
+        ) : (
+          <>
+            <span role="status">{block === null ? editText(selectedDay, habit.unit) : block}</span>
+            {block === null && (
+              <span className={styles.steps}>
+                <button
+                  type="button"
+                  className={styles.page}
+                  aria-label="這天減一次"
+                  aria-disabled={selectedDay.count === 0 || undefined}
+                  onClick={() => step(selectedDay, -1)}
+                >
+                  −
+                </button>
+                <button type="button" className={styles.page} aria-label="這天加一次" onClick={() => step(selectedDay, 1)}>
+                  +
+                </button>
+              </span>
+            )}
+          </>
+        )}
+      </div>
 
       {error !== null && (
         <p className={styles.error} role="alert">

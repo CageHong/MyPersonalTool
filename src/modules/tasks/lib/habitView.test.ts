@@ -7,6 +7,7 @@ import {
   progressLabel,
   scheduleLabel,
   stepCounts,
+  stepDayCounts,
   streakLabel,
   type CircleModel,
 } from './habitView'
@@ -223,5 +224,23 @@ describe('streakLabel for weekdays', () => {
   test('counts scheduled days as times, not days', () => {
     assert.equal(streakLabel('weekdays', 3), '連續 3 次')
     assert.equal(streakLabel('daily', 3), '連續 3 天')
+  })
+})
+
+describe('stepDayCounts', () => {
+  const counts = [
+    { date: '2026-09-16', count: 1 },
+    { date: '2026-09-14', count: 300 },
+  ]
+  test('steps the given day and keeps newest first', () => {
+    assert.deepEqual(stepDayCounts(counts, '2026-09-15', 1, 250), {
+      periodCounts: [counts[0], { date: '2026-09-15', count: 250 }, counts[1]],
+      writes: [{ date: '2026-09-15', count: 250 }],
+    })
+  })
+  test('stops at zero, drops the empty day, and does nothing below zero', () => {
+    const once = stepDayCounts(counts, '2026-09-14', -1, 500)
+    assert.deepEqual(once, { periodCounts: [counts[0]], writes: [{ date: '2026-09-14', count: 0 }] })
+    assert.deepEqual(stepDayCounts(once.periodCounts, '2026-09-14', -1, 500).writes, [])
   })
 })
