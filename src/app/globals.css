@@ -140,6 +140,8 @@
   --habit-cell-size: 0.625rem;
   --habit-cell-gap: 2px;
   --habit-cell-radius: 2px;
+  /* 本週總覽的圓點,裡面放得下一個字 */
+  --habit-day-size: 1.25rem;
 
   /* =========================================================================
      第二層:語意
@@ -201,6 +203,10 @@
   --color-habit-level-4: var(--palette-charcoal);
   --color-habit-cell-border: var(--palette-tan);
   --color-habit-cell-today: var(--palette-rust);
+  /* 圓點裡的星期:1 級底色淺用深字,2–4 級用白字 */
+  --color-habit-day-text: var(--palette-stone-deep);
+  --color-habit-day-text-on-light: var(--palette-charcoal);
+  --color-habit-day-text-on-dark: var(--palette-white);
 
   /* ---- checklist ---- */
   /* 已勾項目留在原位,文字淡化加刪除線;和已完成任務同色,名字分開以便各自調 */

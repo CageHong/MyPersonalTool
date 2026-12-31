@@ -158,6 +158,12 @@ function levelOf(count: number, full: number): number {
   return count >= full ? 4 : 1 + Math.floor((count / full) * 3)
 }
 
+// 沒有當日目標的日子,深淺以範圍內的最大值為準
+function withLevels(days: HistoryDay[]): HistoryDay[] {
+  const max = Math.max(0, ...days.filter((day) => day.target === null).map((day) => day.count))
+  return days.map((day) => ({ ...day, level: levelOf(day.count, day.target ?? max) }))
+}
+
 export function historyOf(input: HistoryInput): HabitHistory {
   const { logs, settingsHistory, pauses, from, to, today } = input
   const counts = new Map<string, number>()
@@ -197,21 +203,38 @@ export function historyOf(input: HistoryInput): HabitHistory {
     return { date, count, target: period?.target ?? null, status, level: 0 }
   })
 
-  // 沒有當日目標的日子,深淺以範圍內的最大值為準
-  const max = Math.max(0, ...days.filter((day) => day.target === null).map((day) => day.count))
-  for (const day of days) {
-    day.level = levelOf(day.count, day.target ?? max)
-  }
-
   const achieved = periods.filter((period) => period.status === 'achieved').length
   const missed = periods.filter((period) => period.status === 'missed').length
   const currentTarget = settingsAt(settingsHistory, today)?.target ?? null
   return {
     startedOn,
-    days,
+    days: withLevels(days),
     periods,
     achieved,
     counted: achieved + missed,
     longestStreak: currentTarget === null ? null : longestRun(periodsBySegment.at(-1) ?? []),
   }
+}
+
+// 把樂觀計數套到本週的圓點:counts 是本週期(periodStartDate 到 today)各日的量,不在裡面的日子是 0。
+// 只重算那一天自己的狀態,規則同 historyOf;停止中與未排定的日子不能記錄,不會變
+export function applyCounts(
+  days: HistoryDay[],
+  counts: { date: string; count: number }[],
+  periodStartDate: string,
+  today: string,
+): HistoryDay[] {
+  const byDate = new Map(counts.map(({ date, count }) => [date, count]))
+  const next = days.map((day): HistoryDay => {
+    const fixed = day.status === 'future' || day.status === 'before' || day.status === 'paused' || day.status === 'unscheduled'
+    if (fixed || day.date < periodStartDate) {
+      return day
+    }
+    const count = byDate.get(day.date) ?? 0
+    if (day.target === null) {
+      return { ...day, count, status: count > 0 ? 'logged' : 'empty' }
+    }
+    return { ...day, count, status: count >= day.target ? 'achieved' : day.date < today ? 'missed' : 'open' }
+  })
+  return withLevels(next)
 }

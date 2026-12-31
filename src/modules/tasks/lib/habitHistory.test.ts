@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
 import { addDays } from './date'
 import { streakOf, type HabitSettingsEntry } from './habit'
-import { historyOf, type HistoryInput } from './habitHistory'
+import { applyCounts, historyOf, type HistoryInput } from './habitHistory'
 
 // 規則見 docs/tasks/decisions.md §6m。2026-09-16 是星期三,該週從 09-14(一)開始
 const TODAY = '2026-09-16'
@@ -178,5 +178,36 @@ describe('historyOf periods and stats', () => {
       assert.equal(trailing, expected, `round ${round}`)
       assert.ok(result.longestStreak! >= expected)
     }
+  })
+})
+
+// 樂觀計數:只改計數再套用,必須跟重新計算的結果一樣
+describe('applyCounts', () => {
+  const week = { from: '2026-09-14', to: '2026-09-20' }
+  for (const [name, settings, start, counts] of [
+    ['daily', setting('2026-09-01', 'daily', 4), TODAY, [log(TODAY, 3)]],
+    ['daily achieved', setting('2026-09-01', 'daily', 4), TODAY, [log(TODAY, 5)]],
+    ['weekly', setting('2026-09-01', 'weekly', 4), '2026-09-14', [log(TODAY, 2), log('2026-09-14', 1)]],
+    ['monthly', setting('2026-09-01', 'monthly', 4), '2026-09-01', [log(TODAY, 2)]],
+    ['record', setting('2026-09-01', 'daily', null), TODAY, [log(TODAY, 9)]],
+    ['weekdays on an unscheduled day', setting('2026-09-01', 'weekdays', 2, MON), '2026-09-14', [log('2026-09-14', 1)]],
+  ] as const) {
+    test(name, () => {
+      const kept = [log('2026-09-15', 1)].filter((entry) => entry.date < start)
+      const before = run({ settingsHistory: [settings], logs: [...kept, log('2026-09-14', 2)], ...week })
+      const keptOld = start > '2026-09-14' ? [log('2026-09-14', 2)] : []
+      const after = run({ settingsHistory: [settings], logs: [...kept, ...keptOld, ...counts], ...week })
+      const applied = applyCounts(before.days, counts.map(({ date, amount }) => ({ date, count: amount })), start, TODAY)
+      assert.deepEqual(applied, after.days)
+    })
+  }
+
+  test('paused, unscheduled and future days stay as they are', () => {
+    const { days } = run({
+      settingsHistory: [setting('2026-09-01', 'daily', 1)],
+      pauses: [{ startDate: '2026-09-15', endDate: null }],
+      ...week,
+    })
+    assert.deepEqual(applyCounts(days, [], '2026-09-14', TODAY), days)
   })
 })

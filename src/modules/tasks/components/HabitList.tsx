@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import HabitCircles from './HabitCircles'
+import HabitWeek from './HabitWeek'
 import NewHabitForm from './NewHabitForm'
 import TaskListSkeleton from './TaskListSkeleton'
 import type { ApiError } from '@/modules/tasks/lib/errors'
@@ -16,6 +17,7 @@ type Props = {
   onSelect: (id: number) => void
   onCreate: (name: string) => Promise<ApiError | null>
   onStep: (habit: HabitItem, delta: 1 | -1) => void
+  today: string
   leftToggle?: ReactNode
   rightToggle?: ReactNode
 }
@@ -28,6 +30,7 @@ export default function HabitList({
   onSelect,
   onCreate,
   onStep,
+  today,
   leftToggle,
   rightToggle,
 }: Props) {
@@ -46,9 +49,12 @@ export default function HabitList({
         aria-current={selected}
         data-habit-id={habit.id}
       >
-        <button type="button" className={styles.name} onClick={() => onSelect(habit.id)} data-habit-control="row">
-          {habit.name}
-        </button>
+        <div className={styles.main}>
+          <button type="button" className={styles.name} onClick={() => onSelect(habit.id)} data-habit-control="row">
+            {habit.name}
+          </button>
+          <HabitWeek name={habit.name} days={habit.week} unit={habit.unit} today={today} />
+        </div>
 
         {/* 進度與 streak 不縮;空間不足時只截名稱 */}
         <div className={styles.meta}>

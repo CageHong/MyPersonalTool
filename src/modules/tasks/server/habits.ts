@@ -11,8 +11,8 @@ import {
   type HabitProgress,
   type PeriodType,
 } from '../lib/habit'
-import { diffDays } from '../lib/date'
-import { historyOf, type HabitHistory } from '../lib/habitHistory'
+import { addDays, diffDays } from '../lib/date'
+import { historyOf, type HabitHistory, type HistoryDay } from '../lib/habitHistory'
 import { NotFoundError, ValidationError } from './errors'
 import { isCalendarDate } from './validation'
 
@@ -62,6 +62,8 @@ export type HabitSummary = Habit & {
   periodCounts: { date: string; count: number }[]
   // 全期的量加總
   totalLogs: number
+  // 本週(週一到週日)每天的狀態,同格子圖的 days
+  week: HistoryDay[]
 }
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0]
@@ -466,6 +468,7 @@ export function listHabits(today: string): HabitSummary[] {
   const history = groupByHabit(db.select().from(habitSettingsHistory).all())
   const pauses = groupByHabit(db.select().from(habitPause).all())
 
+  const weekStart = periodStart(today, 'weekly')
   return habits.map((row) => {
     const habitLogs = logs.get(row.id) ?? []
     const habitPauses = pauses.get(row.id) ?? []
@@ -503,6 +506,14 @@ export function listHabits(today: string): HabitSummary[] {
       }),
       periodCounts,
       totalLogs,
+      week: historyOf({
+        logs: habitLogs,
+        settingsHistory: history.get(row.id) ?? [],
+        pauses: habitPauses,
+        from: weekStart,
+        to: addDays(weekStart, 6),
+        today,
+      }).days,
     }
   })
 }

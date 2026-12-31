@@ -2,6 +2,7 @@
 // 前端不 import src/modules/tasks/server/,型別在這裡自行宣告(同 tasks.ts);週期的計算用共用的 habit.ts
 
 import type { PeriodType } from './habit'
+import type { HistoryDay } from './habitHistory'
 
 export type PeriodCount = { date: string; count: number }
 
@@ -21,6 +22,8 @@ export type HabitItem = {
   // 今天是否為排定日(非 weekdays 一律 true)
   scheduledToday: boolean
   paused: boolean
+  // 目前週期的起始日
+  periodStart: string
   excludeFromSummary?: boolean
   progress: { count: number; target: number | null; achieved: boolean | null }
   // 紀錄型為 null
@@ -29,6 +32,8 @@ export type HabitItem = {
   periodCounts: PeriodCount[]
   // 全期的量加總
   totalLogs: number
+  // 本週(週一到週日)每天的狀態
+  week: HistoryDay[]
 }
 
 export type HabitPatch = {

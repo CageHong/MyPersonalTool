@@ -90,6 +90,7 @@ import {
   type SidebarHover,
   type SidebarItemRef,
 } from '@/modules/tasks/lib/sidebarDrop'
+import { applyCounts } from '@/modules/tasks/lib/habitHistory'
 import { countOf, stepCounts, type HabitItem, type HabitPatch, type PeriodCount } from '@/modules/tasks/lib/habitView'
 import {
   arrangeTasks,
@@ -226,7 +227,7 @@ function restoreHabitFocus(column: HTMLElement, index: number) {
 }
 
 // 樂觀覆寫值套到習慣上:本週期的筆數與由它推出的進度。streak 等伺服器重算,不在這裡猜
-function withOverride(habit: HabitItem, override: PeriodCount[] | undefined): HabitItem {
+function withOverride(habit: HabitItem, override: PeriodCount[] | undefined, today: string): HabitItem {
   if (override === undefined) {
     return habit
   }
@@ -234,6 +235,7 @@ function withOverride(habit: HabitItem, override: PeriodCount[] | undefined): Ha
   return {
     ...habit,
     periodCounts: override,
+    week: applyCounts(habit.week, override, habit.periodStart, today),
     progress: { ...habit.progress, count, achieved: habit.target === null ? null : count >= habit.target },
   }
 }
@@ -374,7 +376,7 @@ export default function ThreeColumnLayout() {
       ? trashedTasks.find((task) => task.id === selectedId)
       : visibleTasks.find((task) => task.id === selectedId)
 
-  const displayHabits = habits.map((habit) => withOverride(habit, countOverrides.get(habit.id)))
+  const displayHabits = habits.map((habit) => withOverride(habit, countOverrides.get(habit.id), today))
   // 習慣視圖的選取:?view=habits&habit=ID。其他視圖不讀這個參數
   const selectedHabitId = parseSelectedId(searchParams.get('habit'))
   const selectedHabit =
@@ -2246,6 +2248,7 @@ export default function ThreeColumnLayout() {
           />
         ) : view === 'habits' ? (
           <HabitList
+              today={today}
             habits={displayHabits}
             loading={habitsLoading}
             error={error}

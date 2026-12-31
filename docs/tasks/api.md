@@ -40,7 +40,7 @@
 | DELETE | `/api/tasks/list-folders/:id` | 刪除資料夾(內含清單移到最上層最後);成功 204 |
 | GET | `/api/tasks/list-views` | 列出存過的清單呈現設定 `[{ listKey, groupBy, sortBy, sortDirection, updatedAt }]`;沒存過的清單不在裡面,由前端套預設值 |
 | PUT | `/api/tasks/list-views/:listKey` | 整份替換某個清單的設定 `{ groupBy, sortBy, sortDirection }`(upsert,冪等);`listKey` 可以是 `today` / `next7` / `open` / `done` / `inbox` / `list:<正整數>` |
-| GET | `/api/tasks/habits` | 列出全部(依 `sortOrder`),每筆加 `paused`、`scheduledToday`、`periodStart`、`progress { count, target, achieved }`、`streak`、`periodCounts`(本週期內有紀錄的日期與量加總,新的在前)、`totalLogs`(全期量加總) |
+| GET | `/api/tasks/habits` | 列出全部(依 `sortOrder`),每筆加 `paused`、`scheduledToday`、`periodStart`、`progress { count, target, achieved }`、`streak`、`periodCounts`(本週期內有紀錄的日期與量加總,新的在前)、`totalLogs`(全期量加總)、`week`(本週一到日,同 history 的 `days`) |
 | POST | `/api/tasks/habits` | 建立 `{ name, periodType, target?, unit?, step?, weekdays?, excludeFromSummary? }`;成功 201 |
 | PATCH | `/api/tasks/habits/:habitId` | 部分更新 `{ name?, periodType?, target?, unit?, step?, weekdays?, excludeFromSummary? }` |
 | DELETE | `/api/tasks/habits/:habitId` | 硬刪除,連同 log、設定歷史、停止區間 |

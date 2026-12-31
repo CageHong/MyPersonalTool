@@ -1,0 +1,64 @@
+.week {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.day {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: var(--habit-day-size);
+  height: var(--habit-day-size);
+  border: 1px solid var(--color-habit-cell-border);
+  border-radius: 50%;
+  color: var(--color-habit-day-text);
+  font-size: var(--text-xs);
+  line-height: 1;
+}
+
+.plain {
+  border-color: transparent;
+}
+
+.paused {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--color-habit-cell-border) 0 1px,
+    transparent 1px 4px
+  );
+}
+
+.level1 {
+  border-color: transparent;
+  background: var(--color-habit-level-1);
+  color: var(--color-habit-day-text-on-light);
+}
+
+.level2 {
+  border-color: transparent;
+  background: var(--color-habit-level-2);
+  color: var(--color-habit-day-text-on-dark);
+}
+
+.level3 {
+  border-color: transparent;
+  background: var(--color-habit-level-3);
+  color: var(--color-habit-day-text-on-dark);
+}
+
+.level4 {
+  border-color: transparent;
+  background: var(--color-habit-level-4);
+  color: var(--color-habit-day-text-on-dark);
+}
+
+.today {
+  border-color: var(--color-habit-cell-today);
+}
+
+/* 今天沒有排定:只用字的顏色標今天,加框會像「還沒做」 */
+.plain.today {
+  border-color: transparent;
+  color: var(--color-habit-cell-today);
+}

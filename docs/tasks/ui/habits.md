@@ -10,6 +10,10 @@
 
 `habit` 參數指到不存在的習慣時由 effect 清掉;其他視圖不讀這個參數。
 
+## 本週總覽
+
+`HabitWeek`,習慣視圖每一列名稱下面的七個圓點(已停止的也有),圓點裡是星期。資料是習慣的 `week`,狀態與深淺同格子圖;未排定、未來、建立之前只有字沒有框。唯讀,不進 tab 順序:整排是一張圖(`role="img"`),`aria-label` 列出七天,滑鼠停留看單日說明。計數的樂觀值也會套上去(`applyCounts`)。
+
 ## 格子圖
 
 `HabitHistory`,在右欄目標次數與全期累計之間;資料是 `GET …/history`,畫面模型是 `src/modules/tasks/lib/habitGrid.ts`。規則見 decisions §6m。
