@@ -1,22 +1,25 @@
-// 格子圖的畫面模型:月份範圍、每週一列、結論、每一格的說明文字。純函式,不碰 DOM 與網路
-import { addMonths, monthDays, parseIso, WEEK_START, WEEKDAY_LABELS, weekday } from './date'
+// 格子圖的畫面模型:範圍、每週一列、月份標示與分界、每一格的說明文字。純函式,不碰 DOM 與網路
+import { addDays, parseIso, WEEK_START, WEEKDAY_LABELS, weekday } from './date'
 import { applyCounts, type HabitHistory, type HistoryDay, type HistoryPeriod, type PeriodStatus } from './habitHistory'
 import type { PeriodCount } from './habitView'
 
-// page 0 = 本月,往前翻一頁 +1。範圍剛好是一個月,不含前後月的日子
-export function gridRange(today: string, page: number): { year: number; month: number; from: string; to: string } {
-  const { year, month } = addMonths(parseIso(today), -page)
-  const dates = monthDays(year, month).filter((date) => date !== null)
-  return { year, month, from: dates[0], to: dates[dates.length - 1] }
+export const GRID_WEEKS = 18
+
+// page 0 = 最近 18 週(最後一列是本週),往前翻一頁 +1
+export function gridRange(today: string, page: number): { from: string; to: string } {
+  const thisWeek = addDays(today, -((weekday(today) - WEEK_START + 7) % 7))
+  const lastWeek = addDays(thisWeek, -page * GRID_WEEKS * 7)
+  return { from: addDays(lastWeek, -(GRID_WEEKS - 1) * 7), to: addDays(lastWeek, 6) }
 }
 
-export type Verdict = { status: PeriodStatus; text: string }
-
 export type GridWeek = {
-  // 固定七格,從週一到週日;不屬於這個月的是 null
-  days: (HistoryDay | null)[]
-  // 每週型:這一週的結論(跨月的週在兩個月都列,次數是整週的)
-  verdict: Verdict | null
+  days: HistoryDay[]
+  // 標在這一列旁邊的月份:有 1 號的那一週;一頁的第一列一定標,才知道從哪個月開始
+  month: number | null
+  // 每週、每月型:結論標在該週、該月 1 號那一週的右邊
+  verdict: PeriodStatus | null
+  // 結論的文字說明
+  verdictText: string | null
 }
 
 const VERDICT_TEXT: Partial<Record<PeriodStatus, string>> = {
@@ -41,33 +44,33 @@ function periodText(period: HistoryPeriod, unit: string | null): string | null {
   return `${name}:${amountText(period.count, period.target, unit)},${verdict}`
 }
 
-function verdictOf(period: HistoryPeriod | undefined, unit: string | null): Verdict | null {
-  const text = period ? periodText(period, unit) : null
-  return period && text !== null ? { status: period.status, text } : null
-}
-
-export function gridWeeks({ days, periods }: Pick<HabitHistory, 'days' | 'periods'>, unit: string | null): GridWeek[] {
-  const lead = (weekday(days[0].date) - WEEK_START + 7) % 7
-  const cells: (HistoryDay | null)[] = [...Array.from({ length: lead }, () => null), ...days]
-  while (cells.length % 7 !== 0) {
-    cells.push(null)
-  }
-  return Array.from({ length: cells.length / 7 }, (_, index) => {
-    const week = cells.slice(index * 7, index * 7 + 7)
+export function gridWeeks({ days, periods }: HabitHistory, unit: string | null): GridWeek[] {
+  const weeks: GridWeek[] = []
+  for (let index = 0; index < days.length; index += 7) {
+    const week = days.slice(index, index + 7)
+    const first = week.find((day) => parseIso(day.date).day === 1)
     const period = periods.find(
       (item) =>
-        item.periodType === 'weekly' && week.some((day) => day !== null && day.date >= item.start && day.date <= item.end),
+        (item.periodType === 'weekly' || item.periodType === 'monthly') &&
+        item.start >= week[0].date &&
+        item.start <= week[6].date,
     )
-    return { days: week, verdict: verdictOf(period, unit) }
-  })
+    const text = period ? periodText(period, unit) : null
+    weeks.push({
+      days: week,
+      month: first || index === 0 ? parseIso((first ?? week[0]).date).month : null,
+      verdict: period && text !== null ? period.status : null,
+      verdictText: text,
+    })
+  }
+  return weeks
 }
 
-// 每月型:這個月的結論,寫在月曆上方
-export function monthVerdict(periods: HistoryPeriod[], unit: string | null): Verdict | null {
-  return verdictOf(
-    periods.find((item) => item.periodType === 'monthly'),
-    unit,
-  )
+// 月份分界線:每月頭七天上面一段,加上 1 號左邊一段,連起來是一條階梯線。
+// 只畫 1 號左邊的話,1 號是週一時左邊沒有前一天,就沒有線了
+export function monthEdges(date: string): { above: boolean; before: boolean } {
+  const { day } = parseIso(date)
+  return { above: day <= 7, before: day === 1 && weekday(date) !== WEEK_START }
 }
 
 // 每一格的文字說明,滑鼠、鍵盤與螢幕報讀都用這一份
@@ -96,10 +99,10 @@ export function dayText(day: HistoryDay, unit: string | null): string {
   }
 }
 
-// 補登列的文字:旁邊有 −/+,要放得進一行,所以不寫年份與結論(格子的說明有)
+// 補登列的文字:日期一行、量一行,連按時不會因為換行讓 −/+ 移動;年份與結論看格子的說明
 export function editText(day: HistoryDay, unit: string | null): string {
   const { month, day: date } = parseIso(day.date)
-  return `${month}/${date} 週${WEEKDAY_LABELS[weekday(day.date)]} ${amountText(day.count, day.target, unit)}`
+  return `${month}/${date} 週${WEEKDAY_LABELS[weekday(day.date)]}\n${amountText(day.count, day.target, unit)}`
 }
 
 // 畫面上的每一天:伺服器的歷史,加上還沒存完的補登(edits)與本週期的計數(可能是樂觀值)

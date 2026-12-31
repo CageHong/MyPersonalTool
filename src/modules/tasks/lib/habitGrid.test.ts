@@ -1,49 +1,58 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { backfillBlock, dayText, displayDays, editText, gridRange, gridWeeks, monthVerdict, rateLabel } from './habitGrid'
+import { diffDays, weekday } from './date'
+import { backfillBlock, dayText, displayDays, editText, GRID_WEEKS, gridWeeks, gridRange, monthEdges, rateLabel } from './habitGrid'
 import { historyOf } from './habitHistory'
 
 const TODAY = '2026-09-16'
 
 describe('habit grid', () => {
-  test('a page is exactly one month, across the year boundary', () => {
-    assert.deepEqual(gridRange(TODAY, 0), { year: 2026, month: 9, from: '2026-09-01', to: '2026-09-30' })
-    assert.deepEqual(gridRange('2027-01-31', 1), { year: 2026, month: 12, from: '2026-12-01', to: '2026-12-31' })
-    assert.equal(gridRange('2027-03-31', 1).to, '2027-02-28')
+  test('pages are whole weeks, adjacent, and page 0 ends with this week', () => {
+    const now = gridRange(TODAY, 0)
+    const earlier = gridRange(TODAY, 1)
+    assert.equal(now.to, '2026-09-20')
+    assert.equal(weekday(now.from), 1)
+    assert.equal(diffDays(now.from, now.to) + 1, GRID_WEEKS * 7)
+    assert.equal(diffDays(earlier.to, now.from), 1)
   })
 
-  const base = { logs: [{ date: '2026-08-05', amount: 1 }], pauses: [], today: TODAY }
-  const settings = { id: 1, effectiveFrom: '2026-07-01', target: 1, weekdays: null }
-
-  test('weeks run Monday to Sunday, padded outside the month', () => {
-    const history = historyOf({ ...base, ...gridRange(TODAY, 0), settingsHistory: [{ ...settings, periodType: 'daily' }] })
-    const weeks = gridWeeks(history, null)
-    // 2026-09-01 是週二,09-30 是週三
-    assert.equal(weeks.length, 5)
-    assert.ok(weeks.every((week) => week.days.length === 7 && week.verdict === null))
-    assert.deepEqual(weeks[0].days.map((day) => day?.date.slice(-2) ?? null), [null, '01', '02', '03', '04', '05', '06'])
-    assert.deepEqual(weeks[4].days.map((day) => day?.date.slice(-2) ?? null), ['28', '29', '30', null, null, null, null])
+  test('weekly verdicts sit on their week, monthly on the week with the 1st', () => {
+    const base = { logs: [{ date: '2026-08-05', amount: 1 }], pauses: [], today: TODAY, ...gridRange(TODAY, 0) }
+    const at = (weeks: ReturnType<typeof gridWeeks>, date: string) =>
+      weeks.find((week) => week.days.some((day) => day.date === date))
+    const settings = { id: 1, effectiveFrom: '2026-07-01', target: 1, weekdays: null }
+    const weekly = gridWeeks(historyOf({ ...base, settingsHistory: [{ ...settings, periodType: 'weekly' }] }), null)
+    assert.equal(weekly.length, GRID_WEEKS)
+    assert.equal(at(weekly, '2026-08-05')?.verdict, 'achieved')
+    assert.equal(at(weekly, '2026-08-05')?.verdictText, '8/3 這一週:1/1 次,達標')
+    assert.equal(at(weekly, '2026-08-12')?.verdict, 'missed')
+    const monthly = gridWeeks(historyOf({ ...base, settingsHistory: [{ ...settings, periodType: 'monthly' }] }), 'km')
+    assert.equal(at(monthly, '2026-08-01')?.month, 8)
+    assert.equal(at(monthly, '2026-08-01')?.verdictText, '8 月:1/1 km,達標')
+    assert.equal(at(monthly, '2026-08-12')?.verdict, null)
   })
 
-  test('weekly verdicts sit on their row, also in weeks shared by two months; monthly has one', () => {
-    const august = { ...base, ...gridRange(TODAY, 1) }
-    const weekly = historyOf({ ...august, settingsHistory: [{ ...settings, periodType: 'weekly' }] })
-    const verdicts = gridWeeks(weekly, null).map((week) => week.verdict)
-    // 8/1 是週六:第一列是 7/27 那一週,最後一列是 8/31 那一週
-    assert.equal(verdicts[0]?.text, '7/27 這一週:0/1 次,未達標')
-    assert.deepEqual(verdicts[1], { status: 'achieved', text: '8/3 這一週:1/1 次,達標' })
-    assert.equal(verdicts[5]?.text, '8/31 這一週:0/1 次,未達標')
-    assert.equal(monthVerdict(weekly.periods, null), null)
-    const monthly = historyOf({ ...august, settingsHistory: [{ ...settings, periodType: 'monthly' }] })
-    assert.equal(monthVerdict(monthly.periods, 'km')?.text, '8 月:1/1 km,達標')
-    assert.ok(gridWeeks(monthly, 'km').every((week) => week.verdict === null))
+  test('the first row and every week with a 1st name their month', () => {
+    const range = gridRange(TODAY, 0)
+    const settingsHistory = [{ id: 1, effectiveFrom: '2026-07-01', periodType: 'daily' as const, target: 1, weekdays: null }]
+    const weeks = gridWeeks(historyOf({ logs: [], pauses: [], today: TODAY, ...range, settingsHistory }), null)
+    // 第一列 5/18 起,沒有 1 號;6/1 是週一,8/1 是週六
+    assert.deepEqual(weeks.map((week) => week.month).filter((month) => month !== null), [5, 6, 7, 8, 9])
+    assert.equal(weeks[0].month, 5)
+  })
+
+  test('month edges: above the first seven days, before the 1st unless it is a Monday', () => {
+    assert.deepEqual(monthEdges('2026-08-01'), { above: true, before: true })
+    assert.deepEqual(monthEdges('2026-06-01'), { above: true, before: false })
+    assert.deepEqual(monthEdges('2026-08-07'), { above: true, before: false })
+    assert.deepEqual(monthEdges('2026-08-08'), { above: false, before: false })
   })
 
   test('texts', () => {
     const day = { date: TODAY, count: 250, target: 2000, status: 'open' as const, level: 1 }
     assert.equal(dayText(day, 'ml'), '2026/9/16 週三:250/2000 ml,進行中')
     assert.equal(dayText({ ...day, count: 0, target: null, status: 'unscheduled' }, null), '2026/9/16 週三:沒有排定')
-    assert.equal(editText(day, 'ml'), '9/16 週三 250/2000 ml')
+    assert.equal(editText(day, 'ml'), '9/16 週三\n250/2000 ml')
     assert.equal(rateLabel(18, 25), '達成率 72%(18/25)')
     assert.equal(rateLabel(0, 0), '達成率:還沒有結果')
   })

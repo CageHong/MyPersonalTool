@@ -18,7 +18,6 @@
 
 .pager {
   display: flex;
-  align-items: center;
   gap: var(--space-1);
 }
 
@@ -37,111 +36,123 @@
   cursor: default;
 }
 
-/* 右欄拖到很窄時只有圖自己橫向捲動;留白讓焦點外框不被裁掉 */
-.scroller {
-  overflow-x: auto;
-  padding: var(--space-1);
-}
-
-.month {
-  color: var(--color-text);
-  font-size: var(--text-sm);
-}
-
-/* 最多六列(加星期標頭),留滿高度:翻月時下面的內容不跳動 */
-.grid {
+/* 圖在左、說明與補登在右;圖只有七格寬,右邊剛好放得下 */
+.body {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-height: calc(var(--habit-cell-size) * 6 + var(--habit-verdict-size) + var(--space-1) * 6);
+  align-items: flex-start;
+  gap: var(--space-3);
 }
 
+.side {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.grid {
+  display: grid;
+  flex-shrink: 0;
+  gap: var(--habit-cell-gap);
+}
+
+/* 月份、七天、結論 */
 .row {
   display: grid;
-  grid-template-columns: repeat(7, minmax(var(--habit-day-size), var(--habit-cell-size)));
-  gap: var(--space-1);
+  grid-template-columns: var(--habit-month-width) repeat(7, var(--habit-cell-size)) var(--habit-cell-size);
+  gap: var(--habit-cell-gap);
 }
 
-/* 每週型在右邊多一欄結論 */
-.withVerdicts .row {
-  grid-template-columns: repeat(7, minmax(var(--habit-day-size), var(--habit-cell-size))) var(--habit-verdict-size);
+.weekday,
+.month,
+.verdict {
+  height: var(--habit-cell-size);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  line-height: var(--habit-cell-size);
+  white-space: nowrap;
 }
 
 .weekday {
-  height: var(--habit-verdict-size);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  line-height: var(--habit-verdict-size);
+  margin-bottom: var(--space-1);
   text-align: center;
 }
 
 .verdict {
-  align-self: center;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
   text-align: center;
   cursor: default;
 }
 
-/* 格子裡是幾號 */
 .cell {
-  display: flex;
-  align-items: center;
-  justify-content: center;
+  position: relative;
+  width: var(--habit-cell-size);
   height: var(--habit-cell-size);
   border: 1px solid var(--color-habit-cell-border);
-  border-radius: var(--radius);
-  color: var(--color-habit-day-text);
-  font-size: var(--text-xs);
-  line-height: 1;
+  border-radius: var(--habit-cell-radius);
   cursor: pointer;
 }
 
-/* 未排定、未來、建立之前:只有字沒有框,跟空心的「沒做到」分開(同本週總覽) */
-.plain {
+.blank {
   border-color: transparent;
+}
+
+/* 沒有排定:中間一點,跟空心的「沒做到」分開 */
+.unscheduled {
+  border-color: transparent;
+  background: radial-gradient(circle, var(--color-habit-cell-border) 20%, transparent 25%);
 }
 
 .paused {
   background: repeating-linear-gradient(
     45deg,
     var(--color-habit-cell-border) 0 1px,
-    transparent 1px 4px
+    transparent 1px 3px
   );
 }
 
 .level1 {
   border-color: transparent;
   background: var(--color-habit-level-1);
-  color: var(--color-habit-day-text-on-light);
 }
 
 .level2 {
   border-color: transparent;
   background: var(--color-habit-level-2);
-  color: var(--color-habit-day-text-on-dark);
 }
 
 .level3 {
   border-color: transparent;
   background: var(--color-habit-level-3);
-  color: var(--color-habit-day-text-on-dark);
 }
 
 .level4 {
   border-color: transparent;
   background: var(--color-habit-level-4);
-  color: var(--color-habit-day-text-on-dark);
 }
 
 .today {
   border-color: var(--color-habit-cell-today);
 }
 
-/* 今天沒有排定:只用字的顏色標今天,加框會像「還沒做」 */
-.plain.today {
-  border-color: transparent;
-  color: var(--color-habit-cell-today);
+/* 月份分界:畫在格子之間的縫裡。絕對定位從框線內側起算,所以多退 1px */
+.monthAbove::before,
+.monthBefore::after {
+  content: '';
+  position: absolute;
+  top: calc(-1 * var(--habit-cell-gap));
+  left: calc(-1 * var(--habit-cell-gap));
+  background: var(--color-text-muted);
+}
+
+.monthAbove::before {
+  width: calc(var(--habit-cell-size) + var(--habit-cell-gap));
+  height: 1px;
+}
+
+.monthBefore::after {
+  width: 1px;
+  height: calc(var(--habit-cell-size) + var(--habit-cell-gap));
 }
 
 /* 正在補登的那一天。用外框不用底色:底色是紀錄的深淺;留一點縫,深色格子才看得出框 */
@@ -151,11 +162,11 @@
 }
 
 .editor {
+  white-space: pre-line;
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  flex-wrap: wrap;
   gap: var(--space-2);
-  min-height: var(--habit-check-size);
   color: var(--color-text);
   font-size: var(--text-sm);
 }
