@@ -6,7 +6,9 @@ function makeItem(dueDate: string, title = dueDate): ProjectTodoDueItem {
   return {
     projectId: 'proj12345678',
     projectName: 'alpha',
+    revision: 'rev',
     line: 2,
+    raw: `- [ ] ${title}`,
     title,
     dueDate,
     priority: null,

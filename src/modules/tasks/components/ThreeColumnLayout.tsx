@@ -51,6 +51,7 @@ import {
 } from '@/modules/tasks/lib/layout'
 import { useToday } from '@/modules/tasks/lib/useToday'
 import {
+  fieldMessage,
   folderMessage,
   generalMessage,
   goalMessage,
@@ -82,10 +83,14 @@ import {
 import {
   filterProjectTodosByScope,
   findProjectTodoByLine,
+  resolveProjectTodoRef,
   type ProjectTodoDatedResponse,
   type ProjectTodoDetailResponse,
   type ProjectTodoDueItem,
+  type ProjectTodoPatch,
+  type ProjectTodoRef,
   type ProjectTodoSummary,
+  type ProjectTodoWrite,
   type ProjectTodosListResponse,
 } from '@/modules/tasks/lib/projectTodos'
 import {
@@ -329,6 +334,8 @@ export default function ThreeColumnLayout() {
   const [projectDetail, setProjectDetail] = useState<ProjectTodoDetailResponse | null>(null)
   const [projectSyncing, setProjectSyncing] = useState(false)
   const [datedProjectTodos, setDatedProjectTodos] = useState<ProjectTodoDueItem[]>([])
+  // 佇列裡還沒送完時,先完成的寫回結果;後面的動作靠它換成最新的行內容
+  const projectWritesRef = useRef<{ projectId: string; write: ProjectTodoWrite }[]>([])
   const removedProjectRedirectRef = useRef<string | null>(null)
 
   const today = useToday()
@@ -381,6 +388,14 @@ export default function ThreeColumnLayout() {
     tags: selectedTag === undefined ? undefined : [selectedTag.name],
   }
   const sidebarCountMap = sidebarCounts(tasks, lists, today, tags)
+  if (projectTodosConfigured) {
+    for (const scope of ['today', 'next7'] as const) {
+      const count = filterProjectTodosByScope(datedProjectTodos, scope, today).length
+      if (count > 0) {
+        sidebarCountMap.set(scope, (sidebarCountMap.get(scope) ?? 0) + count)
+      }
+    }
+  }
   const activeRuleIds = new Set(recurrenceRules.map((rule) => rule.id))
 
   // 垃圾桶清單:進入 trash 視圖才抓取,不與一般任務混在同一個 state。
@@ -921,9 +936,9 @@ export default function ThreeColumnLayout() {
     selectedProjectLine,
   ])
 
-  // 今天 / 未來 7 天且已設定專案待辦時抓取有截止日的專案項目
+  // 已設定專案待辦時抓取有截止日的專案項目(今天 / 未來 7 天的「專案」組與左欄筆數);切換視圖時重抓
   useEffect(() => {
-    if (!projectTodosConfigured || (view !== 'today' && view !== 'next7')) {
+    if (!projectTodosConfigured) {
       return
     }
     const controller = new AbortController()
@@ -1987,11 +2002,12 @@ export default function ThreeColumnLayout() {
     setProjectSyncing(true)
     void (async () => {
       try {
-        const [detailFailure, listFailure] = await Promise.all([
+        const [detailFailure, listFailure, datedFailure] = await Promise.all([
           refetchProjectDetail(activeProjectId),
           refetchProjectTodos(),
+          refetchDatedProjectTodos(),
         ])
-        const failure = detailFailure ?? listFailure
+        const failure = detailFailure ?? listFailure ?? datedFailure
         setError(
           failure === null
             ? null
@@ -2005,7 +2021,83 @@ export default function ThreeColumnLayout() {
         setProjectSyncing(false)
       }
     })()
-  }, [activeProjectId, refetchProjectDetail, refetchProjectTodos])
+  }, [activeProjectId, refetchDatedProjectTodos, refetchProjectDetail, refetchProjectTodos])
+
+  // 專案待辦寫回檔案。成功或「檔案已經變了」都重抓,畫面跟上檔案;其他欄位錯誤交給右欄顯示
+  const updateProjectTodo = useCallback(
+    (projectId: string, ref: ProjectTodoRef, patch: ProjectTodoPatch): Promise<ApiError | null> => {
+      const column = tasksColumnRef.current
+      const focusInColumn = column !== null && column.contains(document.activeElement)
+      return enqueue(async () => {
+        try {
+          const target = resolveProjectTodoRef(
+            ref,
+            projectWritesRef.current
+              .filter((entry) => entry.projectId === projectId)
+              .map((entry) => entry.write),
+          )
+          const response = await fetch(`/api/tasks/project-todos/${projectId}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ...target, ...patch }),
+          })
+          const failure = response.ok ? null : await readApiError(response)
+          const changed = failure?.kind === 'fields' && failure.fields.line !== undefined
+          let write: ProjectTodoWrite | null = null
+          if (failure === null) {
+            write = (await response.json()) as ProjectTodoWrite
+            projectWritesRef.current.push({ projectId, write })
+          }
+          let refetchFailure: ApiError | null = null
+          if (failure === null || changed) {
+            const failures = await Promise.all([
+              activeProjectId === null ? null : refetchProjectDetail(activeProjectId),
+              refetchProjectTodos(),
+              refetchDatedProjectTodos(),
+            ])
+            refetchFailure = failures.find((entry) => entry !== null) ?? null
+          }
+          // 檔案上方加了或刪了行:選取跟著那個任務走
+          if (write !== null && write.line !== target.line && selectedProjectLine === target.line) {
+            const { line } = write
+            replaceParams((params) => params.set('line', String(line)))
+          }
+          const shown = failure ?? refetchFailure
+          if (shown === null) {
+            setError(null)
+          } else if (shown.kind === 'general') {
+            setError(projectTodoMessage(shown.code))
+          } else if (shown.fields.line !== undefined) {
+            setError(fieldMessage('line', shown.fields.line))
+          } else if (shown.fields.file !== undefined) {
+            setError(fieldMessage('file', shown.fields.file))
+          }
+          // 勾掉的項目離開「專案」組時,焦點不要掉到 body
+          if (focusInColumn && document.activeElement === document.body) {
+            tasksColumnRef.current?.focus()
+          }
+          return failure ?? refetchFailure
+        } catch {
+          setError(generalMessage('NETWORK'))
+          return NETWORK_ERROR
+        } finally {
+          // 這是佇列裡最後一個動作:畫面已經重抓過,舊的對照不再需要
+          if (pendingWritesRef.current <= 1) {
+            projectWritesRef.current = []
+          }
+        }
+      })
+    },
+    [
+      activeProjectId,
+      enqueue,
+      refetchDatedProjectTodos,
+      refetchProjectDetail,
+      refetchProjectTodos,
+      replaceParams,
+      selectedProjectLine,
+    ],
+  )
 
   const handleRemoveProjectTodo = useCallback(
     async (projectId: string) => {
@@ -2119,6 +2211,13 @@ export default function ThreeColumnLayout() {
         items={visibleDatedProjectTodos}
         today={today}
         onSelectItem={handleOpenProjectDueItem}
+        onToggle={(item) =>
+          void updateProjectTodo(
+            item.projectId,
+            { revision: item.revision, line: item.line, raw: item.raw },
+            { done: true },
+          )
+        }
       />
     ) : undefined
 
@@ -2577,6 +2676,15 @@ export default function ThreeColumnLayout() {
             error={error}
             selectedLine={selectedProjectLine}
             onSelectLine={handleSelectProjectLine}
+            onToggle={(item) => {
+              if (activeProjectDetail !== null) {
+                void updateProjectTodo(
+                  activeProjectDetail.project.id,
+                  { revision: activeProjectDetail.revision, line: item.line, raw: item.raw },
+                  { done: !item.done },
+                )
+              }
+            }}
             onSync={handleSyncProjectTodo}
             onRemoveManual={handleRemoveProjectTodo}
             leftToggle={leftToggle}
@@ -2744,8 +2852,10 @@ export default function ThreeColumnLayout() {
                   : 'empty'
               }
               project={activeProjectDetail?.project}
+              revision={activeProjectDetail?.revision ?? ''}
               selected={selectedProjectItem}
               today={today}
+              onUpdate={updateProjectTodo}
             />
           ) : view === 'habits' ? (
             // 同一個理由:換習慣就重新掛載,草稿、欄位錯誤、確認彈窗隨卸載清除

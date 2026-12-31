@@ -19,11 +19,23 @@
   text-transform: uppercase;
 }
 
-.title {
-  color: var(--color-text);
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
-  overflow-wrap: anywhere;
+.input {
+  padding: var(--space-2);
+  border: 1px solid var(--color-field-border);
+  border-radius: var(--radius);
+  background: var(--color-field-bg);
+  color: var(--color-field-text);
+  font-family: inherit;
+  font-size: var(--text-base);
+}
+
+.invalid {
+  border-color: var(--color-field-border-invalid);
+}
+
+.fieldError {
+  color: var(--color-error-text);
+  font-size: var(--text-sm);
 }
 
 .completed {
@@ -34,10 +46,6 @@
 .value {
   color: var(--color-text);
   font-size: var(--text-sm);
-}
-
-.overdue {
-  color: var(--color-overdue);
 }
 
 .muted {

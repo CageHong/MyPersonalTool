@@ -1,6 +1,6 @@
-# UI:專案待辦（唯讀）
+# UI:專案待辦
 
-專案待辦掃描第一版（唯讀）的畫面行為。規格與理由見 `docs/tasks/decisions.md` §6l，檔案格式見 `docs/tasks/project-todos-format.md`。
+專案待辦的畫面行為。可以勾選、改標題、截止日與優先級，結果寫回 `待辦.md`；新增、刪除、搬分組要在檔案裡做。規格與理由見 `docs/tasks/decisions.md` §6l，檔案格式見 `docs/tasks/project-todos-format.md`。
 
 ## 左欄「專案」區塊（`CategoryColumn`）
 
@@ -14,19 +14,26 @@
 
 - 專案清單網址為 `?view=project&project=<id>`；右欄選取項目為 `?view=project&project=<id>&line=<line>`（`line` 為 1-based 行號）。
 - 專案 id 須符合 `PROJECT_TODO_ID_PATTERN`（12 碼英數、`-`、`_`）；id 無效、專案不存在或 `configured: false` 時回到預設視圖（`open`）。
-- **已知限制**：同步後若檔案上方插入或刪除行，`line` 可能指到另一個任務；這是 §6l 第一版不配 ID 的已知限制，待雙向寫回時以 Obsidian 區塊 ID（`^xxxx`）解決。若同步後原行號已找不到任何任務或子任務，前端自動從網址移除 `line`，右欄回到「未選取任務」空狀態。
+- **已知限制**：同步後若檔案上方插入或刪除行，`line` 可能指到另一個任務；這是 §6l 不配 ID 的已知限制。從 TT 修改時不會改錯：寫入前會比對原文，行號變了但認得出來時，選取跟著移到新的行號。若同步後原行號已找不到任何任務或子任務，前端自動從網址移除 `line`，右欄回到「未選取任務」空狀態。
 
-## 中欄「專案清單」（`ProjectTodoList`）與右欄「唯讀詳情」（`ProjectTodoDetail`）
+## 中欄「專案清單」（`ProjectTodoList`）與右欄詳情（`ProjectTodoDetail`）
 
-- 切進專案清單、切換專案或按標題旁「同步」鈕時，平行抓取 `GET /api/tasks/project-todos/:id` 與 `GET /api/tasks/project-todos`，讓左欄的計數、警告與 `missing` 狀態同步更新。
+- 切進專案清單、切換專案或按標題旁「同步」鈕時，平行抓取 `GET /api/tasks/project-todos/:id` 與 `GET /api/tasks/project-todos`（同步鈕另外重抓 `dated`），讓左欄的計數、警告與 `missing` 狀態同步更新。
 - 頂端 issues 區：每筆顯示「錯誤／警告 ＋ 第 N 行：<中文原因>」，錯誤與警告以語意色區分。
-- 任務依檔案內的 `##` 分組與行順序顯示，無分組／排序選單、無新增列、勾選框僅顯示完成狀態與優先級框線且不可點。子任務縮排顯示於母任務下；已勾選（`[x]`）項目留在原分組顯示為已完成。
+- 任務依檔案內的 `##` 分組與行順序顯示，無分組／排序選單、無新增列、勾選框可直接點（不順便選取那一列），母子任務的連動見 §6l。子任務縮排顯示於母任務下；已勾選（`[x]`）項目留在原分組顯示為已完成。
 - `missing: true` 時顯示「找不到檔案」與完整路徑；若 `origin === 'manual'`，顯示「移除」鈕，經 `ConfirmDialog` 確認後送 `DELETE /api/tasks/project-todos/:id`，成功後重抓左欄並回到預設視圖（`open`）。
-- 點任務或子任務列時於右欄唯讀顯示：標題、若為子任務則顯示母任務名稱、分組、截止日、優先級、若為母任務且有子任務則列出唯讀子任務、來源檔案路徑與行號（`path:line`）。無編輯欄位與刪除鈕。
+- 點任務或子任務列時於右欄顯示：標題、若為子任務則顯示母任務名稱、分組、截止日、優先級、若為母任務且有子任務則列出唯讀子任務、來源檔案路徑與行號（`path:line`）。標題失焦才存；截止日用與新增列相同的 `DueDateMenu`（沒有重複設定），優先級點選即存。沒有刪除鈕。
+
+## 寫回
+
+- 寫入排進主佇列，成功後重抓專案詳情、左欄與 `dated`，不做樂觀更新。
+- 佇列裡後面的動作拿的是送出當下的版本；`resolveProjectTodoRef` 依前面已完成的寫回結果換成最新的版本與原文，所以改完標題立刻勾選不會被當成「檔案已經變了」。
+- 檔案已經變了（`line: 'changed'`）：中欄頂端顯示訊息並重新載入，標題的草稿放掉（那個行號底下可能已經是別的任務）。
+- 標題開始編輯時記住那一行；編輯途中按同步、行號底下換成別的任務，仍然存到原本那個任務。
 
 ## 「今天 / 未來 7 天」的「專案」分組（`ProjectDueSection`）
 
-- 僅在 `configured: true` 且位於 `today` 或 `next7` 視圖時抓取 `GET /api/tasks/project-todos/dated`，以 `useToday()` 的日期呼叫 `filterProjectTodosByScope` 篩選（含逾期）。
-- 於中欄最後另收一組「專案」（標題「專案」加筆數），不受中欄分組與排序設定影響。每列唯讀；若為子任務，標題旁以小字標示母任務名稱；右側顯示專案名稱與截止日。點擊後導向 `?view=project&project=<projectId>&line=<line>`。
+- `configured: true` 時抓取 `GET /api/tasks/project-todos/dated`（切換視圖時重抓），在 `today` 與 `next7` 視圖以 `useToday()` 的日期呼叫 `filterProjectTodosByScope` 篩選（含逾期）。
+- 於中欄最後另收一組「專案」（標題「專案」加筆數），不受中欄分組與排序設定影響。勾選即寫回檔案，該列隨重抓消失，焦點移到中欄；若為子任務，標題旁以小字標示母任務名稱；右側顯示專案名稱與截止日。點擊後導向 `?view=project&project=<projectId>&line=<line>`。
 - 若「今天 / 未來 7 天」沒有一般任務但「專案」組有項目，中欄不顯示「這個檢視目前沒有任務」空狀態；兩者都沒有時照舊顯示。
-- 左欄「今天 / 未來 7 天」的未完成筆數不含專案項目。
+- 左欄「今天 / 未來 7 天」的未完成筆數包含專案項目。

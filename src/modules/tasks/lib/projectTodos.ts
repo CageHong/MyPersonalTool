@@ -4,6 +4,8 @@ export type ProjectTodoPriority = 1 | 3 | 5
 
 export type ProjectTodoSubtask = {
   line: number
+  // 檔案裡那一行的原文(不含換行);寫回時用它確認改的是同一行
+  raw: string
   title: string
   done: boolean
   dueDate: string | null
@@ -12,6 +14,7 @@ export type ProjectTodoSubtask = {
 
 export type ProjectTodoTask = {
   line: number
+  raw: string
   title: string
   done: boolean
   dueDate: string | null
@@ -65,7 +68,10 @@ export type ProjectTodoSource = {
 export type ProjectTodoDueItem = {
   projectId: string
   projectName: string
+  // 讀到的檔案版本(內容的雜湊)
+  revision: string
   line: number
+  raw: string
   title: string
   dueDate: string
   priority: ProjectTodoPriority | null
@@ -87,6 +93,7 @@ export type ProjectTodosListResponse = {
 
 export type ProjectTodoDetailResponse = {
   project: ProjectTodoSource
+  revision: string
   groups: ProjectTodoGroup[]
   issues: ProjectTodoIssue[]
 }
@@ -94,6 +101,49 @@ export type ProjectTodoDetailResponse = {
 export type ProjectTodoDatedResponse = {
   configured: boolean
   items: ProjectTodoDueItem[]
+}
+
+// 寫回時指出要改哪一行:讀到的檔案版本、行號、那一行的原文
+export type ProjectTodoRef = {
+  revision: string
+  line: number
+  raw: string
+}
+
+export type ProjectTodoPatch = {
+  done?: boolean
+  title?: string
+  dueDate?: string | null
+  priority?: ProjectTodoPriority | null
+}
+
+// 一次寫回的結果。lines 是有改到的行(寫回不會增減行數,行號不變)
+export type ProjectTodoWrite = {
+  line: number
+  previousRevision: string
+  revision: string
+  lines: { line: number; raw: string }[]
+}
+
+/**
+ * 排隊中的動作拿的是送出當下的版本;前面的動作改過檔案後,換成改完的版本與原文。
+ * writes 依完成順序排列
+ */
+export function resolveProjectTodoRef(
+  ref: ProjectTodoRef,
+  writes: readonly ProjectTodoWrite[],
+): ProjectTodoRef {
+  let current = ref
+  for (const write of writes) {
+    if (write.previousRevision === current.revision) {
+      current = {
+        revision: write.revision,
+        line: current.line,
+        raw: write.lines.find((entry) => entry.line === current.line)?.raw ?? current.raw,
+      }
+    }
+  }
+  return current
 }
 
 export type SelectedProjectTodo =
@@ -127,14 +177,48 @@ function isValidIsoDate(iso: string): boolean {
   return date.getFullYear() === y && date.getMonth() === m - 1 && date.getDate() === d
 }
 
+// 欄位記號在行內的位置(start 含、end 不含),寫回時只替換那一段
+export type ProjectTodoSpan = { start: number; end: number }
+
+type FieldSpans = {
+  title: ProjectTodoSpan
+  dueDate: ProjectTodoSpan | null
+  priority: ProjectTodoSpan | null
+  doneDate: ProjectTodoSpan | null
+}
+
 type ParsedFieldsResult =
-  | { ok: true; title: string; dueDate: string | null; priority: ProjectTodoPriority | null }
+  | {
+      ok: true
+      title: string
+      dueDate: string | null
+      priority: ProjectTodoPriority | null
+      spans: FieldSpans
+    }
   | { ok: false; reason: ProjectTodoIssueReason }
 
-function parseTrailingFields(rawBody: string): ParsedFieldsResult {
-  let text = rawBody.trimEnd()
+// `- [x]` 的長度;勾選字元在縮排之後的第 4 個字
+export const PROJECT_TODO_MARKER_LENGTH = 5
+
+/**
+ * 拆出一行任務的標題與欄位。raw 必須是已確認過的任務行,indent 是縮排長度。
+ */
+export function parseProjectTodoFields(raw: string, indent: number): ParsedFieldsResult {
+  const offset = indent + PROJECT_TODO_MARKER_LENGTH
+  let text = raw.slice(offset).trimEnd()
   let dueDate: string | null = null
   let priority: ProjectTodoPriority | null = null
+  const spans = {
+    dueDate: null as ProjectTodoSpan | null,
+    priority: null as ProjectTodoSpan | null,
+    doneDate: null as ProjectTodoSpan | null,
+  }
+
+  // Obsidian 區塊 ID(` ^xxxx`)只能在整行的最後面;不是欄位,只略過
+  const blockId = text.match(/\s\^[A-Za-z0-9-]+$/)
+  if (blockId) {
+    text = text.slice(0, blockId.index).trimEnd()
+  }
 
   // 從行尾往回拆解欄位，確保欄位之間與標題之間都有空白隔開
   while (text.length > 0) {
@@ -149,6 +233,25 @@ function parseTrailingFields(rawBody: string): ParsedFieldsResult {
         return { ok: false, reason: 'duplicate_field' }
       }
       priority = PRIORITY_BY_TOKEN[token]
+      spans.priority = { start: offset + beforeIdx, end: offset + text.length }
+      text = text.slice(0, beforeIdx).trimEnd()
+      continue
+    }
+
+    // 完成日期:只認 `✅` 後面接日期的寫法,單獨的 ✅ 是標題的一部分
+    const doneMatch = text.match(/✅\s+(\d{4}-\d{2}-\d{2})$/u)
+    if (doneMatch) {
+      const beforeIdx = text.length - doneMatch[0].length
+      if (beforeIdx > 0 && !/\s/.test(text[beforeIdx - 1])) {
+        return { ok: false, reason: 'misplaced_field' }
+      }
+      if (spans.doneDate !== null) {
+        return { ok: false, reason: 'duplicate_field' }
+      }
+      if (!isValidIsoDate(doneMatch[1])) {
+        return { ok: false, reason: 'invalid_date' }
+      }
+      spans.doneDate = { start: offset + beforeIdx, end: offset + text.length }
       text = text.slice(0, beforeIdx).trimEnd()
       continue
     }
@@ -167,6 +270,7 @@ function parseTrailingFields(rawBody: string): ParsedFieldsResult {
         return { ok: false, reason: 'invalid_date' }
       }
       dueDate = dateStr
+      spans.dueDate = { start: offset + beforeIdx, end: offset + text.length }
       text = text.slice(0, beforeIdx).trimEnd()
       continue
     }
@@ -186,8 +290,15 @@ function parseTrailingFields(rawBody: string): ParsedFieldsResult {
   if (!title) {
     return { ok: false, reason: 'empty_title' }
   }
+  const titleStart = offset + (text.length - text.trimStart().length)
 
-  return { ok: true, title, dueDate, priority }
+  return {
+    ok: true,
+    title,
+    dueDate,
+    priority,
+    spans: { ...spans, title: { start: titleStart, end: titleStart + title.length } },
+  }
 }
 
 /**
@@ -273,7 +384,7 @@ export function parseProjectTodos(text: string): ProjectTodosParseResult {
         continue
       }
 
-      const parsed = parseTrailingFields(body)
+      const parsed = parseProjectTodoFields(raw, indent.length)
       if (!parsed.ok) {
         issues.push({ line: lineNum, kind: 'error', reason: parsed.reason })
         if (!isSubtask) {
@@ -286,6 +397,7 @@ export function parseProjectTodos(text: string): ProjectTodosParseResult {
       if (!isSubtask) {
         const task: ProjectTodoTask = {
           line: lineNum,
+          raw,
           title: parsed.title,
           done,
           dueDate: parsed.dueDate,
@@ -298,6 +410,7 @@ export function parseProjectTodos(text: string): ProjectTodosParseResult {
       } else {
         const subtask: ProjectTodoSubtask = {
           line: lineNum,
+          raw,
           title: parsed.title,
           done,
           dueDate: parsed.dueDate,

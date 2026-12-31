@@ -1,5 +1,5 @@
 import { useRef, useState, type ReactNode } from 'react'
-import { CheckboxMark } from './Checkbox'
+import Checkbox from './Checkbox'
 import ConfirmDialog from './ConfirmDialog'
 import TaskListSkeleton from './TaskListSkeleton'
 import { formatListDate, isOverdue } from '@/modules/tasks/lib/date'
@@ -8,6 +8,7 @@ import type {
   ProjectTodoGroup,
   ProjectTodoIssue,
   ProjectTodoSource,
+  ProjectTodoSubtask,
 } from '@/modules/tasks/lib/projectTodos'
 import { priorityLevel } from '@/modules/tasks/lib/tasks'
 import styles from './ProjectTodoList.module.css'
@@ -22,6 +23,7 @@ type Props = {
   error: string | null
   selectedLine: number | null
   onSelectLine: (line: number) => void
+  onToggle: (item: ProjectTodoSubtask) => void
   onSync: () => void
   onRemoveManual: (projectId: string) => Promise<void>
   leftToggle?: ReactNode
@@ -38,6 +40,7 @@ export default function ProjectTodoList({
   error,
   selectedLine,
   onSelectLine,
+  onToggle,
   onSync,
   onRemoveManual,
   leftToggle,
@@ -161,9 +164,12 @@ export default function ProjectTodoList({
                         data-project-line={task.line}
                       >
                         <div className={styles.main}>
-                          <CheckboxMark
+                          <Checkbox
                             checked={task.done}
                             tone={priorityLevel(task.priority ?? 0)?.tone}
+                            onChange={() => onToggle(task)}
+                            onClick={(event) => event.stopPropagation()}
+                            aria-label={`完成「${task.title}」`}
                           />
                           <button
                             type="button"
@@ -216,9 +222,12 @@ export default function ProjectTodoList({
                                 data-project-line={subtask.line}
                               >
                                 <div className={styles.main}>
-                                  <CheckboxMark
+                                  <Checkbox
                                     checked={subtask.done}
                                     tone={priorityLevel(subtask.priority ?? 0)?.tone}
+                                    onChange={() => onToggle(subtask)}
+                                    onClick={(event) => event.stopPropagation()}
+                                    aria-label={`完成「${subtask.title}」`}
                                   />
                                   <button
                                     type="button"

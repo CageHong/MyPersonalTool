@@ -51,6 +51,8 @@ const DISPLAY_FIELDS = [
   'schedules',
   'folderId',
   'items',
+  'line',
+  'file',
 ] as const
 
 const GENERAL_CODES: readonly string[] = ['NOT_FOUND', 'INTERNAL_ERROR', 'VALIDATION_FAILED']
@@ -84,6 +86,9 @@ const FIELD_MESSAGES: Record<string, string> = {
   'listId.invalid_value': '指定的清單不存在或已歸檔',
   'listId.not_allowed': '重複實例不能單獨移動清單,請修改重複規則',
   'folderId.invalid_value': '指定的資料夾不存在',
+  'title.reserved_marker': '標題不能換行,也不能包含 📅 ⏫ 🔼 🔽,或以完成日期、^代號結尾',
+  'line.changed': '檔案已經變了,這次修改沒有寫入;畫面已重新載入,請再試一次',
+  'file.invalid_encoding': '這個檔案不是 UTF-8 編碼,為了不弄壞內容,沒有寫入',
   'items.mismatch': '排序項目與目前清單不一致',
 }
 

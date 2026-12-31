@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, test } from 'node:test'
-import { parseProjectTodos, type ProjectTodoIssue } from './projectTodos'
+import { parseProjectTodos, resolveProjectTodoRef, type ProjectTodoIssue } from './projectTodos'
 
 // 規格:docs/tasks/project-todos-format.md、docs/tasks/decisions.md §6l
 // 行號從 1 起算。priority:⏫ = 5、🔼 = 3、🔽 = 1,沒寫 = null(對照 lib/tasks.ts 的 PRIORITY_LEVELS)
@@ -32,16 +32,17 @@ describe('parseProjectTodos: 基本結構', () => {
         name: '這週',
         line: 1,
         tasks: [
-          { line: 2, title: '寄出申請表', done: false, dueDate: null, priority: null, subtasks: [] },
+          { line: 2, raw: '- [ ] 寄出申請表', title: '寄出申請表', done: false, dueDate: null, priority: null, subtasks: [] },
           {
             line: 3,
+            raw: '- [ ] 整理範例資料夾',
             title: '整理範例資料夾',
             done: false,
             dueDate: null,
             priority: null,
             subtasks: [
-              { line: 4, title: '搬舊檔', done: true, dueDate: null, priority: null },
-              { line: 5, title: '補說明', done: false, dueDate: null, priority: null },
+              { line: 4, raw: '    - [x] 搬舊檔', title: '搬舊檔', done: true, dueDate: null, priority: null },
+              { line: 5, raw: '    - [ ] 補說明', title: '補說明', done: false, dueDate: null, priority: null },
             ],
           },
         ],
@@ -49,7 +50,7 @@ describe('parseProjectTodos: 基本結構', () => {
       {
         name: '已完成',
         line: 6,
-        tasks: [{ line: 7, title: '設定備份', done: true, dueDate: null, priority: null, subtasks: [] }],
+        tasks: [{ line: 7, raw: '- [x] 設定備份', title: '設定備份', done: true, dueDate: null, priority: null, subtasks: [] }],
       },
     ])
   })
@@ -129,6 +130,7 @@ describe('parseProjectTodos: 欄位', () => {
     assert.deepEqual(result.issues, [])
     assert.deepEqual(result.groups[0].tasks[0].subtasks[0], {
       line: 3,
+      raw: '    - [ ] 子 📅 2026-01-12 🔽',
       title: '子',
       done: false,
       dueDate: '2026-01-12',
@@ -303,5 +305,51 @@ describe('parseProjectTodos: 警告(照檔案顯示)', () => {
       { line: 2, kind: 'error', reason: 'text_after_group' },
       { line: 3, kind: 'warning', reason: 'done_parent_open_subtask' },
     ])
+  })
+})
+
+describe('parseProjectTodos: 完成日期與區塊 ID', () => {
+  const first = (row: string) => parseProjectTodos(lines('## 這週', row))
+
+  test('✅ 日期與行尾的 ^ID 不算標題,其他欄位照讀', () => {
+    const result = first('- [x] 甲 ⏫ 📅 2026-01-09 ✅ 2026-01-08 ^ab-12')
+    assert.deepEqual(result.issues, [])
+    const task = result.groups[0].tasks[0]
+    assert.deepEqual([task.title, task.dueDate, task.priority], ['甲', '2026-01-09', 5])
+  })
+
+  test('✅ 後面沒有日期、^ 前面沒有空白:都是標題的一部分', () => {
+    assert.equal(first('- [ ] 打勾記號 ✅').groups[0].tasks[0].title, '打勾記號 ✅')
+    assert.equal(first('- [ ] 算 x^2').groups[0].tasks[0].title, '算 x^2')
+  })
+
+  test('✅ 的日期不存在、或寫兩次:不合格式', () => {
+    assert.equal(first('- [x] 甲 ✅ 2026-13-40').issues[0].reason, 'invalid_date')
+    assert.equal(first('- [x] 甲 ✅ 2026-01-08 ✅ 2026-01-09').issues[0].reason, 'duplicate_field')
+  })
+})
+
+describe('resolveProjectTodoRef', () => {
+  const write = { line: 2, previousRevision: 'A', revision: 'B', lines: [{ line: 2, raw: '- [x] 甲' }] }
+  const undo = { line: 2, previousRevision: 'B', revision: 'A', lines: [{ line: 2, raw: '- [ ] 甲' }] }
+
+  test('前一個動作改過同一行:換成改完的原文與版本', () => {
+    assert.deepEqual(resolveProjectTodoRef({ revision: 'A', line: 2, raw: '- [ ] 甲' }, [write]), {
+      revision: 'B',
+      line: 2,
+      raw: '- [x] 甲',
+    })
+  })
+
+  test('改的是別行:只換版本;版本接不上時不動', () => {
+    const other = { revision: 'A', line: 3, raw: '- [ ] 乙' }
+    assert.deepEqual(resolveProjectTodoRef(other, [write]), { ...other, revision: 'B' })
+    const unrelated = { ...other, revision: 'Z' }
+    assert.deepEqual(resolveProjectTodoRef(unrelated, [write]), unrelated)
+  })
+
+  test('勾選又取消,版本回到原本的:不會繞圈', () => {
+    const ref = { revision: 'A', line: 2, raw: '- [ ] 甲' }
+    assert.deepEqual(resolveProjectTodoRef(ref, [write, undo]), ref)
   })
 })

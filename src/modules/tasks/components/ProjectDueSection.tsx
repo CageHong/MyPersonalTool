@@ -1,4 +1,4 @@
-import { CheckboxMark } from './Checkbox'
+import Checkbox from './Checkbox'
 import { formatListDate, isOverdue } from '@/modules/tasks/lib/date'
 import type { ProjectTodoDueItem } from '@/modules/tasks/lib/projectTodos'
 import { priorityLevel } from '@/modules/tasks/lib/tasks'
@@ -8,9 +8,10 @@ type Props = {
   items: ProjectTodoDueItem[]
   today: string
   onSelectItem: (projectId: string, line: number) => void
+  onToggle: (item: ProjectTodoDueItem) => void
 }
 
-export default function ProjectDueSection({ items, today, onSelectItem }: Props) {
+export default function ProjectDueSection({ items, today, onSelectItem, onToggle }: Props) {
   if (items.length === 0) {
     return null
   }
@@ -33,7 +34,13 @@ export default function ProjectDueSection({ items, today, onSelectItem }: Props)
               onClick={() => onSelectItem(item.projectId, item.line)}
             >
               <div className={styles.main}>
-                <CheckboxMark tone={level?.tone} />
+                <Checkbox
+                  checked={false}
+                  tone={level?.tone}
+                  onChange={() => onToggle(item)}
+                  onClick={(event) => event.stopPropagation()}
+                  aria-label={`完成「${item.title}」`}
+                />
                 <button
                   type="button"
                   className={styles.rowButton}
