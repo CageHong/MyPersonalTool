@@ -224,6 +224,11 @@ export function deleteList(id: number, today: string): void {
       stopRuleInTx(tx, rule.id, today)
     }
 
+    // 子任務跟母任務同清單,會一起進垃圾桶;記下它們是跟著母任務來的,還原時才會一起回來(decisions §6g)
+    tx.update(task)
+      .set({ deletedByParent: true })
+      .where(and(eq(task.listId, id), isNull(task.deletedAt), isNotNull(task.parentTaskId)))
+      .run()
     tx.update(task)
       .set({ deletedAt: now() })
       .where(and(eq(task.listId, id), isNull(task.deletedAt)))

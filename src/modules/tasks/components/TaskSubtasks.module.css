@@ -1,0 +1,55 @@
+.container {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  list-style: none;
+}
+
+.item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) 0;
+}
+
+.title {
+  flex: 1;
+  min-width: 0;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+/* 標題是按鈕:點了在右欄打開這個子任務 */
+.open {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.open:hover {
+  text-decoration: underline;
+}
+
+.done .title {
+  color: var(--color-checklist-done-text);
+  text-decoration: line-through;
+}
+
+.dueDate {
+  flex-shrink: 0;
+  color: var(--color-row-meta);
+  font-size: var(--text-sm);
+}
+
+.overdue {
+  color: var(--color-overdue);
+}

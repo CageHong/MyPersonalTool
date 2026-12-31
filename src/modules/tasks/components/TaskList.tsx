@@ -7,7 +7,8 @@ import ViewSettingsMenu from './ViewSettingsMenu'
 import styles from './TaskList.module.css'
 import type { ApiError } from '@/modules/tasks/lib/errors'
 import type { ListsResponse } from '@/modules/tasks/lib/lists'
-import type { Section, ViewSettings } from '@/modules/tasks/lib/listView'
+import { nestedIds, type Section, type ViewSettings } from '@/modules/tasks/lib/listView'
+import { subtaskProgress } from '@/modules/tasks/lib/subtasks'
 import type { NewTask, Task } from '@/modules/tasks/lib/tasks'
 import type { ViewId } from '@/modules/tasks/lib/views'
 
@@ -23,7 +24,7 @@ function emptyMessage(totalCount: number, view: ViewId | null): string {
 }
 
 // 任務列離開清單時的退場列:畫在它原本的位置,淡出並收起高度後移除
-type Exiting = { task: Task; index: number }
+type Exiting = { task: Task; index: number; nested: boolean }
 
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
@@ -136,6 +137,7 @@ export default function TaskList({
   rightToggle,
 }: Props) {
   const tasks = sections.flatMap((section) => section.tasks)
+  const nested = nestedIds(sections)
   const [contextMenu, setContextMenu] = useState<{
     task: Task
     position: { top: number; left: number }
@@ -143,7 +145,7 @@ export default function TaskList({
   // 上一次畫出來的列,用來算出這次誰離開、誰進來。「prop 變了就調整 state」的寫法:
   // 在渲染中比對並 setState,退場列和新清單在同一次提交裡出現,
   // ThreeColumnLayout 在 flushSync 之後立刻移焦點時,DOM 已經是最終的樣子
-  const [previous, setPrevious] = useState({ tasks, selectionKey, key: signature(tasks) })
+  const [previous, setPrevious] = useState({ tasks, nested, selectionKey, key: signature(tasks) })
   const [exiting, setExiting] = useState<Exiting[]>([])
   const [enteringIds, setEnteringIds] = useState<ReadonlySet<number>>(new Set())
   // 各區塊各有一個 <ul>,退場列散在其中;從包住全部區塊的這一層找
@@ -158,13 +160,15 @@ export default function TaskList({
       selectionKey === previous.selectionKey && previous.tasks.length > 0 && !prefersReducedMotion()
     setExiting(
       animate
-        ? previous.tasks.flatMap((task, index) => (currentIds.has(task.id) ? [] : [{ task, index }]))
+        ? previous.tasks.flatMap((task, index) =>
+            currentIds.has(task.id) ? [] : [{ task, index, nested: previous.nested.has(task.id) }],
+          )
         : [],
     )
     setEnteringIds(
       animate ? new Set(tasks.filter((task) => !previousIds.has(task.id)).map((task) => task.id)) : new Set(),
     )
-    setPrevious({ tasks, selectionKey, key })
+    setPrevious({ tasks, nested, selectionKey, key })
   }
 
   // 收起高度要從實際高度開始:先把目前高度寫成行內樣式,強制排版,再改成 0,transition 才接得上
@@ -186,6 +190,11 @@ export default function TaskList({
   }
 
   const latestById = new Map(allTasks.map((task) => [task.id, task]))
+  const progressById = subtaskProgress(allTasks)
+  const exitingNested = new Set(exiting.filter((item) => item.nested).map((item) => item.task.id))
+  // 子任務自己一列時才標母任務的名稱;縮排的已經在母任務底下
+  const parentTitleOf = (task: Task) =>
+    task.parentTaskId === null ? undefined : latestById.get(task.parentTaskId)?.title
   const blocks = toBlocks(withExiting(tasks, exiting), sections)
 
   function handleItemContextMenu(task: Task, event: MouseEvent<HTMLLIElement>) {
@@ -194,6 +203,10 @@ export default function TaskList({
     }
     // 已完成的重複實例不提供「移到清單」
     if (task.recurrenceRuleId !== null && task.completedAt !== null) {
+      return
+    }
+    // 子任務的清單跟著母任務
+    if (task.parentTaskId !== null) {
       return
     }
     event.preventDefault()
@@ -286,6 +299,9 @@ export default function TaskList({
                       task={latestById.get(task.id) ?? task}
                       overdueCount={0}
                       selected={false}
+                      nested={exitingNested.has(task.id)}
+                      parentTitle={exitingNested.has(task.id) ? undefined : parentTitleOf(task)}
+                      progress={progressById.get(task.id)}
                       onSelect={onSelect}
                       onToggle={onToggle}
                       motion="exiting"
@@ -297,6 +313,9 @@ export default function TaskList({
                       task={task}
                       overdueCount={overdueCounts.get(task.id) ?? 0}
                       selected={task.id === selectedId}
+                      nested={nested.has(task.id)}
+                      parentTitle={nested.has(task.id) ? undefined : parentTitleOf(task)}
+                      progress={progressById.get(task.id)}
                       readOnly={archived}
                       onSelect={onSelect}
                       onToggle={onToggle}

@@ -15,6 +15,11 @@
   border-bottom: 0;
 }
 
+/* 子任務:勾選框對齊母任務的標題 */
+.nested {
+  padding-left: var(--space-5);
+}
+
 /* hover 只換底色。排除 .selected:直接寫 .item:hover 的優先度 (0,2,0) 高於 .selected,
    會蓋掉選取底色;用 :not() 讓選取列根本不吃 hover,不靠宣告順序 */
 .item:not(.selected):hover {
@@ -49,6 +54,22 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* 母任務不在這份清單裡的子任務:標題後面接母任務的名稱 */
+.parentTitle {
+  min-width: 0;
+  color: var(--color-row-meta);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.progress {
+  color: var(--color-row-meta);
+  font-size: var(--text-sm);
+  white-space: nowrap;
 }
 
 /* 右側:截止日 */

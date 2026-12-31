@@ -3,6 +3,7 @@ import { db } from '../db'
 import { task, taskChecklistItem, taskList, taskRecurrenceRule, taskRecurrenceRuleChecklistItem, taskReminder } from '../db/schema'
 import { addDaysUtc, expandRule, firstOccurrence, FREQS, type Freq, type RecurrenceSpec } from '../lib/recurrence'
 import { NotFoundError, ValidationError } from './errors'
+import { detachTrashedSubtasks, hasLiveSubtasks } from './subtasks'
 import { isCalendarDate, PRIORITY_VALUES } from './validation'
 
 export type RecurrenceRule = typeof taskRecurrenceRule.$inferSelect
@@ -278,12 +279,20 @@ export function createRuleFromTask(
     if (source.scheduledAt !== null) {
       throw new ValidationError({ scheduledAt: 'set' })
     }
+    // 子任務與有子任務的任務暫時不能重複(decisions §6g)
+    if (source.parentTaskId !== null) {
+      throw new ValidationError({ parentTaskId: 'set' })
+    }
+    if (hasLiveSubtasks(tx, taskId)) {
+      throw new ValidationError({ subtasks: 'exists' })
+    }
 
     const first = firstOccurrence(normalizedSpec)
     // 原任務會成為 first 那天的實例;until 早於它的話規則一個實例都沒有。寫入前擋掉
     if (normalizedSpec.until !== null && normalizedSpec.until < first) {
       throw new ValidationError({ until: 'before_start' })
     }
+    detachTrashedSubtasks(tx, taskId)
     const yesterday = addDaysUtc(today, -1)
     const timestamp = now()
     const [rule] = tx

@@ -1,10 +1,12 @@
 import { useId, useRef, useState } from 'react'
 import ConfirmDialog from './ConfirmDialog'
+import TaskSubtasks from './TaskSubtasks'
 import ReadOnlyChecklist from './ReadOnlyChecklist'
 import { useRecurrenceRule } from './RecurrenceSummary'
 import { formatListDate, formatListDay, formatLongDate } from '@/modules/tasks/lib/date'
 import { type ApiError } from '@/modules/tasks/lib/errors'
 import { describeRule } from '@/modules/tasks/lib/recurrence'
+import { subtasksOf } from '@/modules/tasks/lib/subtasks'
 import { priorityLevel, type Task } from '@/modules/tasks/lib/tasks'
 import { localDate } from '@/platform/date'
 import styles from './TrashDetail.module.css'
@@ -12,6 +14,7 @@ import styles from './TrashDetail.module.css'
 // 垃圾桶視圖的右欄:唯讀檢視,不能編輯欄位、checklist、提醒;只提供「還原」與「永久刪除」(decisions §6h)
 type Props = {
   task: Task | undefined
+  trashedTasks: Task[]
   today: string
   tasksVersion: number
   onRestore: (id: number) => Promise<ApiError | null>
@@ -28,6 +31,7 @@ export default function TrashDetail({ task, ...rest }: Props) {
 
 function TrashDetailContent({
   task,
+  trashedTasks,
   today,
   tasksVersion,
   onRestore,
@@ -39,6 +43,12 @@ function TrashDetailContent({
   const purgeButtonRef = useRef<HTMLButtonElement>(null)
   const restorePendingRef = useRef(false)
   const checklistLabelId = useId()
+  const subtasksLabelId = useId()
+  // 永久刪除會帶走垃圾桶裡的全部子任務;還原只帶回跟著它一起丟進來的
+  const subtasks = subtasksOf(trashedTasks, task.id)
+  const carried = subtasks.filter((item) => item.deletedByParent)
+  const parentTrashed =
+    task.parentTaskId !== null && trashedTasks.some((item) => item.id === task.parentTaskId)
 
   const ruleSnapshot = useRecurrenceRule(task.recurrenceRuleId, tasksVersion, onError)
   const ruleState = ruleSnapshot?.state ?? null
@@ -68,7 +78,11 @@ function TrashDetailContent({
       <ConfirmDialog
         open={confirmingId === task.id}
         title="永久刪除任務?"
-        description={`「${task.title}」會永久刪除,無法復原。`}
+        description={
+          subtasks.length > 0
+            ? `「${task.title}」與它在垃圾桶裡的 ${subtasks.length} 個子任務會永久刪除,無法復原。`
+            : `「${task.title}」會永久刪除,無法復原。`
+        }
         confirmLabel="永久刪除"
         onConfirm={async () => {
           await onPurge(task.id)
@@ -100,6 +114,20 @@ function TrashDetailContent({
         </span>
         <ReadOnlyChecklist taskId={task.id} labelId={checklistLabelId} onError={onError} />
       </div>
+
+      {carried.length > 0 && (
+        <div className={styles.field}>
+          <span className={styles.fieldLabel} id={subtasksLabelId}>
+            子任務
+          </span>
+          <TaskSubtasks readOnly subtasks={carried} today={today} labelId={subtasksLabelId} />
+          <p className={styles.muted}>還原時會一起回來</p>
+        </div>
+      )}
+
+      {parentTrashed && (
+        <p className={styles.muted}>母任務也在垃圾桶裡;單獨還原後會變成獨立任務</p>
+      )}
 
       <div className={styles.field}>
         <span className={styles.fieldLabel}>截止日</span>

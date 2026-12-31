@@ -7,23 +7,31 @@ import RecurrenceSummary, { useRecurrenceRule } from './RecurrenceSummary'
 import ReadOnlyChecklist from './ReadOnlyChecklist'
 import ReminderEditor from './ReminderEditor'
 import TaskChecklist from './TaskChecklist'
+import TaskSubtasks from './TaskSubtasks'
 import TaskNotesField from './TaskNotesField'
 import TaskTitleField from './TaskTitleField'
 import { formatListDate, formatListDay } from '@/modules/tasks/lib/date'
 import { fieldMessage, type ApiError, type FieldErrors } from '@/modules/tasks/lib/errors'
 import type { ListsResponse } from '@/modules/tasks/lib/lists'
 import type { RecurrenceRequest } from '@/modules/tasks/lib/recurrenceDraft'
-import { priorityLevel, type Task, type TaskPatch } from '@/modules/tasks/lib/tasks'
+import { subtasksOf } from '@/modules/tasks/lib/subtasks'
+import { priorityLevel, type NewTask, type Task, type TaskPatch } from '@/modules/tasks/lib/tasks'
 import styles from './TaskDetail.module.css'
 
 // 四個欄位都可編輯;各自儲存,各自送一次 PATCH。checklist 自己打自己的 API
 type Props = {
   task: Task | undefined
+  // 全部任務:找子任務與母任務
+  allTasks: Task[]
   today: string
   lists: ListsResponse
   readOnly?: boolean
   onUpdate: (id: number, patch: TaskPatch) => Promise<ApiError | null>
   onDelete: (id: number) => Promise<ApiError | null>
+  onSelect: (id: number) => void
+  onToggle: (task: Task) => Promise<ApiError | null>
+  onCreate: (input: NewTask) => Promise<ApiError | null>
+  onCreateMany: (inputs: NewTask[]) => Promise<ApiError | null>
   // 日期選單按確定:截止日與重複規則一起存(先日期、再規則);undefined = 那一項沒有改
   onSaveDate: (
     id: number,
@@ -43,11 +51,16 @@ type Props = {
 
 export default function TaskDetail({
   task,
+  allTasks,
   today,
   lists,
   readOnly = false,
   onUpdate,
   onDelete,
+  onSelect,
+  onToggle,
+  onCreate,
+  onCreateMany,
   onSaveDate,
   tasksVersion,
   onChecklistError,
@@ -87,6 +100,9 @@ export default function TaskDetail({
     return <p className={styles.empty}>未選取任務</p>
   }
 
+  const subtasks = subtasksOf(allTasks, task.id)
+  const parent =
+    task.parentTaskId === null ? undefined : allTasks.find((item) => item.id === task.parentTaskId)
   const listName =
     task.listId === null
       ? '收集箱'
@@ -122,6 +138,27 @@ export default function TaskDetail({
           />
         </div>
 
+        {parent !== undefined && (
+          <div className={styles.field}>
+            <span className={styles.fieldLabel}>母任務</span>
+            <p className={styles.readonlyValue}>{parent.title}</p>
+          </div>
+        )}
+
+        {subtasks.length > 0 && (
+          <div className={styles.field}>
+            <span className={styles.fieldLabel} id={`${errorIdPrefix}-subtasks-label`}>
+              子任務
+            </span>
+            <TaskSubtasks
+              readOnly
+              subtasks={subtasks}
+              today={today}
+              labelId={`${errorIdPrefix}-subtasks-label`}
+            />
+          </div>
+        )}
+
         <div className={styles.field}>
           <span className={styles.fieldLabel}>清單</span>
           <p className={styles.readonlyValue}>{listName}</p>
@@ -156,6 +193,10 @@ export default function TaskDetail({
   // 實例被「只改這一次」移到別天:截止日與原定日不同
   const occurrenceDate = task.occurrenceDate
   const moved = task.dueDate !== null && occurrenceDate !== null && task.dueDate !== occurrenceDate
+  // 子任務、有子任務的任務暫時不能重複;重複實例不能有子任務(decisions §6g)
+  const isSubtask = task.parentTaskId !== null
+  const canRepeat = !isSubtask && subtasks.length === 0
+  const newSubtask = (title: string): NewTask => ({ title, dueDate: null, priority: 0, parentTaskId: taskId })
   const errorId = (field: string) => `${errorIdPrefix}-${field}`
 
   // 每個欄位各自送一次 PATCH:欄位錯誤留在這一層,成功或泛用錯誤就清掉這個欄位的訊息
@@ -231,6 +272,24 @@ export default function TaskDetail({
   return (
     // data-task-id:任務離開視圖時,ThreeColumnLayout 靠它認出焦點原本在右欄的哪個任務
     <article className={styles.detail} data-task-id={task.id}>
+      {parent !== undefined && (
+        <div className={`${styles.field} ${styles.menuField}`}>
+          <span className={styles.fieldLabel}>母任務</span>
+          <div className={styles.parent}>
+            <button type="button" className={styles.parentLink} onClick={() => onSelect(parent.id)}>
+              {parent.title}
+            </button>
+            <button
+              type="button"
+              className={styles.restore}
+              onClick={() => void saveField('parentTaskId', { parentTaskId: null })}
+            >
+              變成獨立任務
+            </button>
+          </div>
+        </div>
+      )}
+
       <div className={styles.field}>
         <label className={styles.fieldLabel} htmlFor="task-title">
           標題
@@ -273,6 +332,23 @@ export default function TaskDetail({
         />
       </div>
 
+      {!isSubtask && task.recurrenceRuleId === null && (
+        <div className={styles.field}>
+          <span className={styles.fieldLabel} id={`${errorIdPrefix}-subtasks-label`}>
+            子任務
+          </span>
+          <TaskSubtasks
+            subtasks={subtasks}
+            today={today}
+            labelId={`${errorIdPrefix}-subtasks-label`}
+            onSelect={onSelect}
+            onToggle={onToggle}
+            onCreate={(title) => onCreate(newSubtask(title))}
+            onCreateMany={(titles) => onCreateMany(titles.map(newSubtask))}
+          />
+        </div>
+      )}
+
       {/* 觸發鈕的字級比輸入框小一階;觸發鈕是 font: inherit,跟著這層走。
           標籤只是視覺用,觸發鈕自己的 aria-label 已經帶欄位名與目前值 */}
       <div className={`${styles.field} ${styles.menuField}`}>
@@ -314,7 +390,9 @@ export default function TaskDetail({
       {!(task.recurrenceRuleId !== null && task.completedAt !== null) && (
         <div className={`${styles.field} ${styles.menuField}`}>
           <span className={styles.fieldLabel}>清單</span>
-          {task.recurrenceRuleId !== null ? (
+          {isSubtask ? (
+            <p className={styles.readonlyValue}>{listName}（跟著母任務）</p>
+          ) : task.recurrenceRuleId !== null ? (
             <>
               <ListPickerDropdown
                 value={task.listId}
@@ -426,13 +504,13 @@ export default function TaskDetail({
         })()}
       </div>
 
-      {/* 只在開啟時掛載:關閉即卸載,草稿跟著消失。已完成的任務不傳 recurrence,選單只有日期 */}
+      {/* 只在開啟時掛載:關閉即卸載,草稿跟著消失。已完成、是子任務或有子任務的任務不傳 recurrence,選單只有日期 */}
       {dateMenuOpener !== null && (
         <DueDateDialog
           dueDate={task.dueDate}
           today={today}
           recurrence={
-            task.completedAt === null
+            task.completedAt === null && canRepeat
               ? { rule: dialogRuleState, occurrenceDate: task.occurrenceDate }
               : undefined
           }

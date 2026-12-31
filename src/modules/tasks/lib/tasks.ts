@@ -19,6 +19,10 @@ export type Task = {
   listId: number | null
   // Unix 秒;null 或未傳表示未在垃圾桶,有值表示在垃圾桶內
   deletedAt?: number | null
+  // null = 不是子任務;有值 = 母任務的 id
+  parentTaskId: number | null
+  // 跟著母任務進垃圾桶的
+  deletedByParent?: boolean
 }
 
 export type NewTask = {
@@ -26,6 +30,8 @@ export type NewTask = {
   dueDate: string | null
   priority: number
   listId?: number | null
+  // 有值時清單由伺服器照母任務決定,不傳 listId
+  parentTaskId?: number
 }
 
 export type PriorityLevel = { label: string; tone: 'low' | 'medium' | 'high' }
@@ -60,6 +66,7 @@ export type TaskPatch = {
   pinned?: boolean
   excludeFromSummary?: boolean
   listId?: number | null
+  parentTaskId?: number | null
 }
 
 // 截止日彈窗的草稿。之後要加 dueTime 與重複規則,所以是物件不是單一字串

@@ -57,6 +57,34 @@
   text-align: center;
 }
 
+/* 子任務的右欄頂端:母任務的名稱(點了打開它)與移出 */
+.parent {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.parentLink {
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.parentLink:hover {
+  text-decoration: underline;
+}
+
+.parent .restore {
+  flex-shrink: 0;
+}
+
 /* 移動過的實例:原定日與還原,在截止日觸發鈕下方 */
 .moved {
   display: flex;

@@ -5,6 +5,7 @@ import RepeatIcon from './RepeatIcon'
 import { taskDragId } from './sidebarDnd'
 import { formatListDate, formatListDay, isOverdue } from '@/modules/tasks/lib/date'
 import { priorityLevel, type Task } from '@/modules/tasks/lib/tasks'
+import type { SubtaskProgress } from '@/modules/tasks/lib/subtasks'
 import type { ApiError } from '@/modules/tasks/lib/errors'
 import styles from './TaskItem.module.css'
 
@@ -13,6 +14,12 @@ type Props = {
   // 重複實例的代表才可能大於 0:同規則中代表以外的逾期實例數
   overdueCount: number
   selected: boolean
+  // 子任務:縮排在母任務正下方
+  nested?: boolean
+  // 子任務自己一列(母任務不在這份清單裡)時,標出它屬於誰
+  parentTitle?: string
+  // 母任務的子任務完成數;沒有子任務時不傳
+  progress?: SubtaskProgress
   readOnly?: boolean
   onSelect: (id: number) => void
   onToggle: (task: Task) => Promise<ApiError | null>
@@ -27,6 +34,9 @@ export default function TaskItem({
   task,
   overdueCount,
   selected,
+  nested = false,
+  parentTitle,
+  progress,
   readOnly = false,
   onSelect,
   onToggle,
@@ -38,7 +48,10 @@ export default function TaskItem({
   const completed = task.completedAt !== null
   const level = priorityLevel(task.priority)
   const canDrag =
-    !exiting && !readOnly && !(task.recurrenceRuleId !== null && task.completedAt !== null)
+    !exiting &&
+    !readOnly &&
+    task.parentTaskId === null &&
+    !(task.recurrenceRuleId !== null && task.completedAt !== null)
   const { setNodeRef, listeners, isDragging } = useDraggable({
     id: taskDragId(task.id),
     disabled: !canDrag,
@@ -59,6 +72,9 @@ export default function TaskItem({
   }
 
   const classNames = [styles.item]
+  if (nested) {
+    classNames.push(styles.nested)
+  }
   if (completed) {
     classNames.push(styles.completed)
   }
@@ -125,10 +141,20 @@ export default function TaskItem({
         >
           {task.title}
         </button>
+        {parentTitle !== undefined && <span className={styles.parentTitle}>{parentTitle}</span>}
       </div>
 
       {/* 圖示、逾期數、日期都在 .meta 裡,不縮;空間不足時只截標題 */}
       <div className={styles.meta}>
+        {progress !== undefined && (
+          <span
+            className={styles.progress}
+            role="img"
+            aria-label={`子任務完成 ${progress.done} 個,共 ${progress.total} 個`}
+          >
+            {progress.done}/{progress.total}
+          </span>
+        )}
         {/* 圖示是裝飾,外層帶文字給螢幕閱讀器 */}
         {task.recurrenceRuleId !== null && (
           <span className={styles.repeat} role="img" aria-label="重複">

@@ -10,9 +10,17 @@ type Props = {
   // 刪除最後一個項目後,焦點落到這裡
   inputRef: Ref<HTMLInputElement>
   errorId: string
+  // 新增的是什麼;檢查項目與子任務共用這個表單
+  noun?: string
 }
 
-export default function NewChecklistItemForm({ onCreate, onCreateMany, inputRef, errorId }: Props) {
+export default function NewChecklistItemForm({
+  onCreate,
+  onCreateMany,
+  inputRef,
+  errorId,
+  noun = '檢查項目',
+}: Props) {
   const [title, setTitle] = useState('')
   const [fieldError, setFieldError] = useState<string | null>(null)
   // 自己送出的請求還沒回來時擋掉第二次 Enter,免得同一行字建立兩次。
@@ -40,7 +48,7 @@ export default function NewChecklistItemForm({ onCreate, onCreateMany, inputRef,
   }
 
   const bulk = useBulkPaste({
-    noun: '檢查項目',
+    noun,
     value: title,
     onChange: (next) => {
       setTitle(next)
@@ -62,8 +70,8 @@ export default function NewChecklistItemForm({ onCreate, onCreateMany, inputRef,
             setFieldError(null)
           }}
           onPaste={bulk.onPaste}
-          aria-label="新增檢查項目"
-          placeholder="新增項目"
+          aria-label={`新增${noun}`}
+          placeholder={noun === '檢查項目' ? '新增項目' : `新增${noun}`}
           aria-invalid={fieldError !== null || undefined}
           aria-describedby={fieldError === null ? undefined : errorId}
         />

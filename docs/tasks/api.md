@@ -11,21 +11,21 @@
 | 方法 | 路徑 | 說明 |
 |---|---|---|
 | GET | `/api/tasks/tasks` | 列出全部未進垃圾桶的任務;查詢前先補齊重複實例,所以不是 safe,但冪等(水位線 + 唯一鍵) |
-| POST | `/api/tasks/tasks` | 建立;不可設定 `recurrenceRuleId`、`occurrenceDate`(收到回 `VALIDATION_FAILED`,值為 `not_allowed`) |
+| POST | `/api/tasks/tasks` | 建立;可帶 `parentTaskId` 建立子任務(清單跟著母任務,另外指定不同的 `listId` 回 `not_allowed`;母任務不存在 `invalid_value`、超過一層 `too_deep`、是重複實例 `recurring`);不可設定 `recurrenceRuleId`、`occurrenceDate`(收到回 `VALIDATION_FAILED`,值為 `not_allowed`) |
 | POST | `/api/tasks/tasks/batch` | 批次建立 `{ tasks: [...] }`(每筆同 POST `/api/tasks/tasks` 的 body),1 到 100 筆,整批成功才寫入;成功 201,回傳陣列。錯誤的 `fields` key 是「索引.欄位」 |
-| PATCH | `/api/tasks/tasks/:id` | 部分更新 `{ title?, notes?, dueDate?, dueTime?, scheduledAt?, durationMinutes?, priority?, parentTaskId?, pinned?, excludeFromSummary?, listId?, done? }`;不收 `completedAt`;不可設定 `recurrenceRuleId`、`occurrenceDate`(`not_allowed`),重複實例不可單獨改 `listId`(`not_allowed`);垃圾桶內任務回 404;回傳的 task 含唯讀欄位 `editedAt`、`deletedAt` |
-| DELETE | `/api/tasks/tasks/:id` | 軟刪除(移至垃圾桶,checklist 與提醒保留);已在垃圾桶回 404;成功 204 |
+| PATCH | `/api/tasks/tasks/:id` | 部分更新 `{ title?, notes?, dueDate?, dueTime?, scheduledAt?, durationMinutes?, priority?, parentTaskId?, pinned?, excludeFromSummary?, listId?, done? }`;不收 `completedAt`;不可設定 `recurrenceRuleId`、`occurrenceDate`(`not_allowed`),重複實例與子任務不可單獨改 `listId`(`not_allowed`);`parentTaskId` 的錯誤同 POST,`null` = 變成獨立任務;`done` 與 `listId` 連動子任務(decisions §6g);垃圾桶內任務回 404;回傳的 task 含唯讀欄位 `editedAt`、`deletedAt` |
+| DELETE | `/api/tasks/tasks/:id` | 軟刪除(連同子任務移至垃圾桶,checklist 與提醒保留);已在垃圾桶回 404;成功 204 |
 | GET | `/api/tasks/trash` | 列出垃圾桶裡的任務,依 `deletedAt` 降冪、再以 `id` 降冪排序 |
 | DELETE | `/api/tasks/trash` | 清空垃圾桶(永久硬刪所有垃圾桶任務,連同 checklist 與提醒);成功 200,回 `{ deleted: number }` |
-| POST | `/api/tasks/trash/:id/restore` | 還原垃圾桶裡的任務(非垃圾桶任務回 404);沒有 body;成功 200,回還原後的任務 |
-| DELETE | `/api/tasks/trash/:id` | 永久硬刪單筆垃圾桶任務(非垃圾桶任務回 404),連同 checklist 與提醒;成功 204 |
+| POST | `/api/tasks/trash/:id/restore` | 還原垃圾桶裡的任務(非垃圾桶任務回 404);沒有 body;跟著它進垃圾桶的子任務一起還原;成功 200,回還原後的任務 |
+| DELETE | `/api/tasks/trash/:id` | 永久硬刪單筆垃圾桶任務(非垃圾桶任務回 404),連同垃圾桶裡的子任務、checklist 與提醒;成功 204 |
 | GET | `/api/tasks/tasks/:id/checklist-items` | 列出該任務的 checklist 項目(依 position) |
 | POST | `/api/tasks/tasks/:id/checklist-items` | 新增項目,放在最後 |
 | POST | `/api/tasks/tasks/:id/checklist-items/batch` | 批次新增 `{ titles: [...] }`,1 到 100 筆,整批放在最後,整批成功才寫入;成功 201 |
 | PUT | `/api/tasks/tasks/:id/checklist-items/order` | 重新排序,body `{ itemIds }` 必須恰好是該任務的全部項目 |
 | PATCH | `/api/tasks/checklist-items/:itemId` | 部分更新 `{ title?, done? }` |
 | DELETE | `/api/tasks/checklist-items/:itemId` | 刪除 |
-| POST | `/api/tasks/tasks/:id/recurrence` | 把任務變成重複規則的第一個實例,body `{ freq, interval, weekdays?, startDate, until? }`(`until` 早於第一個日期回 `before_start`);成功 201,回傳規則 |
+| POST | `/api/tasks/tasks/:id/recurrence` | 把任務變成重複規則的第一個實例,body `{ freq, interval, weekdays?, startDate, until? }`(`until` 早於第一個日期回 `before_start`);子任務(`parentTaskId: set`)與有子任務的任務(`subtasks: exists`)不能重複;成功 201,回傳規則 |
 | GET | `/api/tasks/recurrence-rules` | 列出進行中的重複規則(`endedAt` 為 null,依 id 升冪) |
 | GET | `/api/tasks/recurrence-rules/:ruleId` | 規則欄位加 `checklist: string[]`(範本標題);已停止的規則照樣回傳 |
 | PATCH | `/api/tasks/recurrence-rules/:ruleId` | 部分更新規則參數與範本 `{ freq?, interval?, weekdays?, startDate?, until?, title?, notes?, priority?, excludeFromSummary?, listId?, checklist? }`(`until: null` = 改回永不結束);已停止的規則回 400 |

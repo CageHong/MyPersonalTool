@@ -20,6 +20,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     pinned: false,
     recurrenceRuleId: null,
     occurrenceDate: null,
+    parentTaskId: null,
     listId: null,
     ...overrides,
   }

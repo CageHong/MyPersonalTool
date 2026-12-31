@@ -22,7 +22,7 @@
 | `priority` | integer 預設 0 | 否 | |
 | `completedAt` | integer (Unix 秒) | 是 | `null` = 未完成 |
 | `createdAt` | integer (Unix 秒) | 否 | |
-| `parentTaskId` | integer FK → `task.id` | 是 | 子任務;本輪不做 UI |
+| `parentTaskId` | integer FK → `task.id` | 是 | 有值 = 子任務,值是母任務的 id(decisions §6g) |
 | `recurrenceRuleId` | integer FK → `task_recurrence_rule.id`,ON DELETE SET NULL | 是 | 重複規則產生的實例才有 |
 | `occurrenceDate` | text `YYYY-MM-DD` | 是 | 這個實例對應規則展開的哪一天;`(recurrenceRuleId, occurrenceDate)` UNIQUE |
 | `pinned` | integer(布林)預設 false | 否 | 置頂,全域語意:在任何清單都進最上方的置頂區塊。只收布林值 |
@@ -30,6 +30,8 @@
 | `excludeFromSummary` | integer(布林)預設 false | 否 | 不進三則每日摘要;不影響個別提醒 |
 | `deletedAt` | integer (Unix 秒) | 是 | `null` = 未刪除;有值 = 在垃圾桶(軟刪除,見 decisions §6h) |
 | `listId` | integer FK → `task_list.id`,ON DELETE SET NULL | 是 | `null` = 收集箱;有值 = 所屬自訂清單(見 decisions §6i) |
+| `completedByParent` | integer(布林)預設 false | 否 | 被母任務帶著完成;取消母任務的完成時只還原這些 |
+| `deletedByParent` | integer(布林)預設 false | 否 | 跟著母任務進垃圾桶;還原母任務時只帶回這些 |
 
 ### 時間處理規則
 
@@ -59,6 +61,12 @@
 - 收 `CreateTaskInput[]`,1 到 100 筆(`BATCH_MAX`,與 `src/modules/tasks/lib/bulk.ts` 的 `BULK_MAX_LINES` 同值);空陣列或不是陣列 → `tasks: required`,超過 → `tasks: too_many`。
 - 驗證在寫入前全部做完,錯誤的 key 是「索引.欄位」(例:`1.title: required`)。
 - 整批在一個 transaction 裡寫入,共用同一個 `createdAt`;順序靠 id 遞增保住。
+
+### 子任務(`server/subtasks.ts`)
+
+- 規則見 decisions §6g。連動照任意層數寫,層數由 `src/modules/tasks/lib/subtasks.ts` 的 `MAX_SUBTASK_DEPTH`(目前 1)限制。
+- `createTask`、`createTasks`、`updateTask`、`deleteTask`、`restoreTask`、`purgeTask`、`deleteList` 都在同一個 transaction 裡處理子任務。
+- `parentTaskId` 的外鍵沒有 `ON DELETE`:硬刪任務的程式要自己先處理子任務。重複實例底下不會有子任務(`createRuleFromTask` 拒絕有子任務的任務,並把垃圾桶裡的子任務改成獨立任務),所以規則的硬刪不受影響。
 
 ### 軟刪除與垃圾桶(`server/trash.ts`)
 

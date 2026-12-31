@@ -345,6 +345,10 @@ export function planTaskDrop(
   if (task.recurrenceRuleId !== null && task.completedAt !== null) {
     return null
   }
+  // 子任務的清單跟著母任務,不能單獨移動(decisions §6g)
+  if (task.parentTaskId !== null) {
+    return null
+  }
   if (task.listId === target.listId) {
     return null
   }

@@ -106,6 +106,7 @@ import {
   type UpcomingNotificationItem,
 } from '@/modules/tasks/lib/reminders'
 import { DEFAULT_VIEW, earliestIncomplete, filterTasks, VIEWS, type ViewId } from '@/modules/tasks/lib/views'
+import { findSelectable } from '@/modules/tasks/lib/subtasks'
 import type { NewTask, Task, TaskPatch } from '@/modules/tasks/lib/tasks'
 
 // 泛用錯誤才有整段訊息可顯示;欄位錯誤由出錯的欄位自己畫在下面
@@ -370,11 +371,11 @@ export default function ThreeColumnLayout() {
       : arrangeTasks(visibleTasks, settings, today)
 
   const selectedId = parseSelectedId(searchParams.get('task'))
-  // 從看得到的那些裡面找:選取的任務被檢視濾掉時,下面的 effect 會清掉 task 參數
+  // 從看得到的那些(與它們的母任務、子任務)裡面找:選取的任務被檢視濾掉時,下面的 effect 會清掉 task 參數
   const selectedTask =
     view === 'trash'
       ? trashedTasks.find((task) => task.id === selectedId)
-      : visibleTasks.find((task) => task.id === selectedId)
+      : findSelectable(tasks, visibleTasks, selectedId)
 
   const displayHabits = habits.map((habit) => withOverride(habit, countOverrides.get(habit.id), today))
   // 習慣視圖的選取:?view=habits&habit=ID。其他視圖不讀這個參數
@@ -2406,6 +2407,7 @@ export default function ThreeColumnLayout() {
             <TrashDetail
               key={selectedTask?.id ?? 'empty'}
               task={selectedTask}
+              trashedTasks={trashedTasks}
               today={today}
               tasksVersion={tasksVersion}
               onRestore={handleRestore}
@@ -2416,6 +2418,11 @@ export default function ThreeColumnLayout() {
             <TaskDetail
               key={selectedTask?.id ?? 'empty'}
               task={selectedTask}
+              allTasks={tasks}
+              onSelect={handleSelect}
+              onToggle={handleToggle}
+              onCreate={handleCreate}
+              onCreateMany={handleCreateMany}
               today={today}
               lists={lists}
               readOnly={isArchivedList}

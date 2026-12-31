@@ -4,6 +4,7 @@ import RepeatIcon from './RepeatIcon'
 import TaskListSkeleton from './TaskListSkeleton'
 import { formatListDate, formatListDay } from '@/modules/tasks/lib/date'
 import type { ApiError } from '@/modules/tasks/lib/errors'
+import { subtasksOf, trashRows } from '@/modules/tasks/lib/subtasks'
 import type { Task } from '@/modules/tasks/lib/tasks'
 import { localDate } from '@/platform/date'
 import styles from './TrashList.module.css'
@@ -84,7 +85,8 @@ export default function TrashList({
 
       {!loading && tasks.length > 0 && (
         <ul className={styles.list}>
-          {tasks.map((task) => {
+          {trashRows(tasks).map((task) => {
+            const subtaskCount = subtasksOf(tasks, task.id).filter((item) => item.deletedByParent).length
             const selected = task.id === selectedId
             const completed = task.completedAt !== null
             const classNames = [styles.item]
@@ -120,6 +122,9 @@ export default function TrashList({
                 </div>
 
                 <div className={styles.meta}>
+                  {subtaskCount > 0 && (
+                    <span className={styles.metaText}>含 {subtaskCount} 個子任務</span>
+                  )}
                   {task.recurrenceRuleId !== null && (
                     <span className={styles.repeat} role="img" aria-label="重複">
                       <RepeatIcon />

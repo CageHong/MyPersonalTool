@@ -1,10 +1,20 @@
-import { and, asc, eq, isNull, sql, type SQL } from 'drizzle-orm'
+import { and, asc, eq, inArray, isNull, sql, type SQL } from 'drizzle-orm'
 import { localDate } from '@/platform/date'
 import { db } from '../db'
 import { task } from '../db/schema'
 import { BULK_MAX_LINES } from '../lib/bulk'
 import { NotFoundError, ValidationError } from './errors'
 import { assertActiveList, fillInstances } from './recurrence'
+import {
+  assertParent,
+  completeSubtasks,
+  descendantsOf,
+  detachTrashedSubtasks,
+  moveSubtasksToList,
+  reopenAncestors,
+  reopenSubtasks,
+  type Tx,
+} from './subtasks'
 import { DUE_TIME_PATTERN, isCalendarDate, PRIORITY_VALUES } from './validation'
 
 // 錯誤類別搬到 errors.ts;保留從這裡 import 的既有路徑
@@ -138,11 +148,30 @@ export function listTasks(options: ListTasksOptions = {}): Task[] {
     .all()
 }
 
+// 新任務的母任務與清單。子任務的清單由母任務決定,呼叫端不能另外指定(decisions §6g)
+function resolvePlacement(
+  tx: Tx,
+  input: CreateTaskInput,
+): { parentTaskId: number | null; listId: number | null } {
+  if (input.parentTaskId == null) {
+    return { parentTaskId: null, listId: input.listId != null ? assertActiveList(tx, input.listId) : null }
+  }
+  const parent = assertParent(tx, input.parentTaskId)
+  if (input.listId !== undefined && input.listId !== parent.listId) {
+    throw new ValidationError({ listId: 'not_allowed' })
+  }
+  return {
+    parentTaskId: parent.id,
+    listId: parent.listId !== null ? assertActiveList(tx, parent.listId) : null,
+  }
+}
+
 export function createTask(input: CreateTaskInput): Task {
   assertValid(input, true)
 
   return db.transaction((tx) => {
-    const listId = input.listId != null ? assertActiveList(tx, input.listId) : null
+    const { parentTaskId, listId } = resolvePlacement(tx, input)
+    reopenAncestors(tx, parentTaskId)
     const [created] = tx
       .insert(task)
       .values({
@@ -155,7 +184,7 @@ export function createTask(input: CreateTaskInput): Task {
         priority: input.priority ?? 0,
         completedAt: null,
         createdAt: Math.floor(Date.now() / 1000),
-        parentTaskId: input.parentTaskId ?? null,
+        parentTaskId,
         pinned: input.pinned ?? false,
         excludeFromSummary: input.excludeFromSummary ?? false,
         listId,
@@ -197,21 +226,27 @@ export function createTasks(inputs: CreateTaskInput[]): Task[] {
   // 同一批用同一個建立時間;順序靠 id 的遞增保住(排序的決勝鍵是 createdAt 再 id)
   const createdAt = Math.floor(Date.now() / 1000)
   return db.transaction((tx) => {
-    const listFields: Record<string, string> = {}
-    inputs.forEach((input, index) => {
-      if (input.listId != null) {
-        try {
-          assertActiveList(tx, input.listId)
-        } catch {
-          listFields[`${index}.listId`] = 'invalid_value'
+    const placementFields: Record<string, string> = {}
+    const placements = inputs.map((input, index) => {
+      try {
+        return resolvePlacement(tx, input)
+      } catch (error) {
+        if (!(error instanceof ValidationError)) {
+          throw error
         }
+        for (const [field, code] of Object.entries(error.fields)) {
+          placementFields[`${index}.${field}`] = code
+        }
+        return { parentTaskId: null, listId: null }
       }
     })
-    if (Object.keys(listFields).length > 0) {
-      throw new ValidationError(listFields)
+    if (Object.keys(placementFields).length > 0) {
+      throw new ValidationError(placementFields)
     }
 
-    return inputs.map((input) => {
+    return inputs.map((input, index) => {
+      const { parentTaskId, listId } = placements[index]
+      reopenAncestors(tx, parentTaskId)
       const [created] = tx
         .insert(task)
         .values({
@@ -224,10 +259,10 @@ export function createTasks(inputs: CreateTaskInput[]): Task[] {
           priority: input.priority ?? 0,
           completedAt: null,
           createdAt,
-          parentTaskId: input.parentTaskId ?? null,
+          parentTaskId,
           pinned: input.pinned ?? false,
           excludeFromSummary: input.excludeFromSummary ?? false,
-          listId: input.listId ?? null,
+          listId,
         })
         .returning()
         .all()
@@ -281,6 +316,22 @@ export function updateTask(id: number, patch: UpdateTaskPatch): Task {
       assertActiveList(tx, patch.listId)
     }
 
+    // 換母任務:清單改成跟著新的母任務;移出來的留在原本的清單
+    const parentTaskId = patch.parentTaskId === undefined ? existing.parentTaskId : patch.parentTaskId
+    const parentChanged = parentTaskId !== existing.parentTaskId
+    if (parentChanged && parentTaskId !== null) {
+      if (existing.recurrenceRuleId !== null) {
+        throw new ValidationError({ parentTaskId: 'recurring' })
+      }
+      normalized.listId = assertParent(tx, parentTaskId, id).listId
+    }
+    if (parentTaskId !== null) {
+      const parentListId = parentChanged ? normalized.listId : existing.listId
+      if (patch.listId !== undefined && patch.listId !== parentListId) {
+        throw new ValidationError({ listId: 'not_allowed' })
+      }
+    }
+
     // 只收集真的會改變的欄位:重複勾完成保留原本的完成時間,整個 patch 沒變就不寫入
     const updates: Record<string, unknown> = {}
     for (const [key, value] of Object.entries(normalized)) {
@@ -294,26 +345,53 @@ export function updateTask(id: number, patch: UpdateTaskPatch): Task {
     if (patch.done === false && existing.completedAt !== null) {
       updates.completedAt = null
     }
+    // 「被母任務帶著完成」只對原本的母任務、那一次完成有意義
+    if (existing.completedByParent && (parentChanged || updates.completedAt === null)) {
+      updates.completedByParent = false
+    }
 
     if (Object.keys(updates).length === 0) {
       return existing
     }
 
     updates.editedAt = Math.floor(Date.now() / 1000)
+    if (parentChanged && parentTaskId !== null) {
+      detachTrashedSubtasks(tx, id)
+    }
     const [updated] = tx.update(task).set(updates).where(eq(task.id, id)).returning().all()
+
+    if ('listId' in updates) {
+      moveSubtasksToList(tx, id, updated.listId)
+    }
+    if (typeof updates.completedAt === 'number') {
+      completeSubtasks(tx, id, updates.completedAt)
+    } else if (updates.completedAt === null) {
+      reopenSubtasks(tx, id)
+    }
+    if (updated.completedAt === null && (updates.completedAt === null || parentChanged)) {
+      reopenAncestors(tx, parentTaskId)
+    }
     return updated
   })
 }
 
-// 軟刪除:移至垃圾桶,不動其他欄位(含 editedAt),checklist 與提醒保留(decisions §6h)
+// 軟刪除:移至垃圾桶,不動其他欄位(含 editedAt),checklist 與提醒保留(decisions §6h)。
+// 子任務一起進垃圾桶,並記下是跟著母任務來的;先前自己被丟進去的不動(decisions §6g)
 export function deleteTask(id: number): void {
-  const [deleted] = db
-    .update(task)
-    .set({ deletedAt: Math.floor(Date.now() / 1000) })
-    .where(and(eq(task.id, id), isNull(task.deletedAt)))
-    .returning({ id: task.id })
-    .all()
-  if (!deleted) {
-    throw new NotFoundError(id)
-  }
+  db.transaction((tx) => {
+    const deletedAt = Math.floor(Date.now() / 1000)
+    const [deleted] = tx
+      .update(task)
+      .set({ deletedAt })
+      .where(and(eq(task.id, id), isNull(task.deletedAt)))
+      .returning({ id: task.id })
+      .all()
+    if (!deleted) {
+      throw new NotFoundError(id)
+    }
+    const liveIds = descendantsOf(tx, id)
+      .filter((row) => row.deletedAt === null)
+      .map((row) => row.id)
+    tx.update(task).set({ deletedAt, deletedByParent: true }).where(inArray(task.id, liveIds)).run()
+  })
 }

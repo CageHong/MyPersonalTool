@@ -205,10 +205,55 @@ function group(tasks: Task[], settings: ViewSettings, today: string): Section[] 
   })
 }
 
+// 子任務排在母任務正下方,不參與分組與排序;同一個母任務底下依建立順序。
+// 只有母任務也在這份清單裡時才這樣排:今天只有子任務到期時,它自己是一列。
+// 置頂的子任務(母任務沒置頂)抽到置頂區塊,同一般任務
+function nestedUnder(tasks: Task[]): Map<number, Task[]> {
+  const byId = new Map(tasks.map((task) => [task.id, task]))
+  const isPinned = (task: Task) => task.pinned && task.completedAt === null
+  const nested = new Map<number, Task[]>()
+  for (const task of [...tasks].sort(compareCreated)) {
+    const parent = task.parentTaskId === null ? undefined : byId.get(task.parentTaskId)
+    if (parent === undefined || (isPinned(task) && !isPinned(parent))) {
+      continue
+    }
+    nested.set(parent.id, [...(nested.get(parent.id) ?? []), task])
+  }
+  return nested
+}
+
+// 畫面上縮排在母任務底下的列:母任務在同一個區塊裡
+export function nestedIds(sections: Section[]): Set<number> {
+  const ids = new Set<number>()
+  for (const section of sections) {
+    const members = new Set(section.tasks.map((task) => task.id))
+    for (const task of section.tasks) {
+      if (task.parentTaskId !== null && members.has(task.parentTaskId)) {
+        ids.add(task.id)
+      }
+    }
+  }
+  return ids
+}
+
 // 篩選後的任務 → 畫面上的區塊,由上到下。
 // 置頂是跨分組的獨立區塊:置頂任務從原本的分組抽離、固定在最上方,所以各分組的筆數不含它們。
 // 已完成的任務不進置頂區塊:完成的事不需要再被看見第一眼
 export function arrangeTasks(tasks: Task[], settings: ViewSettings, today: string): Section[] {
+  const nested = nestedUnder(tasks)
+  if (nested.size === 0) {
+    return arrangeRows(tasks, settings, today)
+  }
+  const nestedTasks = new Set([...nested.values()].flat())
+  const withNested = (task: Task): Task[] => [task, ...(nested.get(task.id) ?? []).flatMap(withNested)]
+  return arrangeRows(
+    tasks.filter((task) => !nestedTasks.has(task)),
+    settings,
+    today,
+  ).map((section) => ({ ...section, tasks: section.tasks.flatMap(withNested) }))
+}
+
+function arrangeRows(tasks: Task[], settings: ViewSettings, today: string): Section[] {
   const sorted = [...tasks].sort(compareBy(settings))
   const pinned = sorted.filter((task) => task.pinned && task.completedAt === null)
   if (pinned.length === 0) {

@@ -58,6 +58,10 @@ export const task = sqliteTable(
     deletedAt: integer('deleted_at'),
     // 可空外鍵;null = 收集箱;清單刪除時依 ON DELETE SET NULL 回到收集箱(decisions §6i)
     listId: integer('list_id').references(() => taskList.id, { onDelete: 'set null' }),
+    // 被母任務帶著完成的;取消母任務的完成時只還原這些。只在母任務已完成時為 true(decisions §6g)
+    completedByParent: integer('completed_by_parent', { mode: 'boolean' }).notNull().default(false),
+    // 跟著母任務進垃圾桶的;還原母任務時只帶回這些。只在 deletedAt 有值時為 true
+    deletedByParent: integer('deleted_by_parent', { mode: 'boolean' }).notNull().default(false),
   },
   // 同一規則同一天只有一個實例:補齊重跑或並發時靠它擋重複。NULL 彼此相異,一般任務不受影響
   (table) => [
